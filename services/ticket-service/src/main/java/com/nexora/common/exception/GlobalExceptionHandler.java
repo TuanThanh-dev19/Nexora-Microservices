@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.nexora.ticket.dto.request.TicketActionRequestReader;
 
 
 @RestControllerAdvice
@@ -106,6 +108,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ProblemDetail handleMalformedRequest(HttpMessageNotReadableException exception, HttpServletRequest request) {
+        if (exception.getCause() instanceof JsonMappingException mapping && !mapping.getPath().isEmpty()
+                && mapping.getPath().getFirst().getFrom() == TicketActionRequestReader.class) {
+            ProblemDetail problem = ApiProblemDetails.create(HttpStatus.BAD_REQUEST, ProblemTypes.VALIDATION_FAILED,
+                    "Validation failed", "One or more request fields are invalid.", request);
+            problem.setProperty("fieldErrors", Map.of(mapping.getPath().getFirst().getFieldName(),
+                    mapping.getOriginalMessage()));
+            return problem;
+        }
         ProblemDetail problem = ApiProblemDetails.create(HttpStatus.BAD_REQUEST, ProblemTypes.MALFORMED_REQUEST,
                 "Malformed request", "The request body is missing or cannot be parsed.", request);
         problem.setProperty("fieldErrors", Map.of("body", "Expected a valid JSON request body."));

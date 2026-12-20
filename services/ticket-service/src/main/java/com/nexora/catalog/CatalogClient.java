@@ -2,6 +2,9 @@ package com.nexora.catalog;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -79,6 +82,23 @@ public class CatalogClient {
         } catch (RestClientException exception) {
             throw new CatalogUnavailableException();
         }
+    }
+
+    /** Resolve a location and its ancestors from Catalog, with cycle and missing-reference checks. */
+    public List<LocationReference> locationAncestry(Long locationId) {
+        List<LocationReference> ancestry = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        Long cursor = locationId;
+        while (cursor != null) {
+            if (!seen.add(cursor) || seen.size() > 16) throw new CatalogUnavailableException();
+            Long requested = cursor;
+            LocationReference location = locations(List.of(requested)).stream()
+                    .filter(row -> requested.equals(row.id())).findFirst()
+                    .orElseThrow(CatalogUnavailableException::new);
+            ancestry.add(location);
+            cursor = location.parentId();
+        }
+        return ancestry;
     }
 
     public record TicketReferenceRequest(Long locationId, Long assetId) {}
