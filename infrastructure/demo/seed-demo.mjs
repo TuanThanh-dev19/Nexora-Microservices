@@ -32,7 +32,7 @@ async function api(route, { method = 'GET', token, body } = {}) {
 async function login(email) {
   return (await api('/auth/login', { method: 'POST', body: { email, password } })).accessToken;
 }
-const admin = await login('admin@demo.nexora.test');
+const admin = await login('admin@nexora.test');
 const get = (route, token = admin) => api(route, { token });
 const post = (route, body, token = admin) => api(route, { method: 'POST', body, token });
 const put = (route, body) => api(route, { method: 'PUT', body, token: admin });
@@ -62,7 +62,7 @@ const accountSpecs = [
 ];
 const accounts = {};
 for (const [key, fullName, role] of accountSpecs) {
-  const email = `${key}@demo.nexora.test`;
+  const email = `${key}@nexora.test`;
   let user = users.find(u => u.email === email);
   if (!user) {
     user = await post('/admin/users', { email, password, fullName, status: 'ACTIVE', roles: [role] });
@@ -85,50 +85,51 @@ await loadLocations();
 async function location(code, name, type, parentId) {
   let item = locations.find(l => l.code === code);
   if (!item) {
-    item = await post('/admin/locations', { code, name, type, parentId, description: 'Khu thực hành demo Nexora; dữ liệu giả lập.' });
+    item = await post('/admin/locations', { code, name, type, parentId,
+      description: parentId ? `${name} thuộc Campus 2.` : 'Cơ sở học tập Campus 2.' });
     locations.push(item);
   }
   return item;
 }
-const campus = await location('DEMO-CAMPUS', 'Campus thực hành Nexora', 'CAMPUS', null);
+const campus = await location('CAMPUS-2', 'Campus 2', 'CAMPUS', null);
 const rooms = [];
 for (const [letter, name] of [['A', 'Giảng đường Alpha'], ['B', 'Phòng lab Beta']]) {
-  const building = await location(`DEMO-BLD-${letter}`, name, 'BUILDING', campus.id);
+  const building = await location(`C2-BLD-${letter}`, name, 'BUILDING', campus.id);
   for (let floor = 1; floor <= 2; floor++) {
-    const level = await location(`DEMO-FL-${letter}${floor}`, `Tầng ${floor} · ${name}`, 'FLOOR', building.id);
+    const level = await location(`C2-FL-${letter}${floor}`, `Tầng ${floor} · ${name}`, 'FLOOR', building.id);
     for (let room = 1; room <= 4; room++) {
       const number = `${letter}${floor}0${room}`;
-      rooms.push(await location(`DEMO-ROOM-${number}`, `Phòng ${number}`, 'ROOM', level.id));
+      rooms.push(await location(`C2-ROOM-${number}`, `Phòng ${number}`, 'ROOM', level.id));
     }
   }
 }
-const commonArea = await location('DEMO-COMMON-A1', 'Khu sinh hoạt chung · Alpha tầng 1', 'AREA', locations.find(l => l.code === 'DEMO-FL-A1').id);
+const commonArea = await location('C2-COMMON-A1', 'Khu sinh hoạt chung · Alpha tầng 1', 'AREA', locations.find(l => l.code === 'C2-FL-A1').id);
 const types = await list('/equipment-types');
-for (const [code, name] of [['PROJECTOR', 'Máy chiếu'], ['AIR_CONDITIONER', 'Điều hòa'], ['DEMO-WATER', 'Thiết bị cấp thoát nước'], ['DEMO-ELECTRIC', 'Thiết bị điện và an toàn']]) {
-  if (!types.some(t => t.code === code)) types.push(await post('/admin/equipment-types', { code, name, description: 'Danh mục phục vụ demo campus.' }));
+for (const [code, name] of [['PROJECTOR', 'Máy chiếu'], ['AIR_CONDITIONER', 'Điều hòa'], ['WATER', 'Thiết bị cấp thoát nước'], ['ELECTRIC', 'Thiết bị điện và an toàn']]) {
+  if (!types.some(t => t.code === code)) types.push(await post('/admin/equipment-types', { code, name, description: `${name} phục vụ cơ sở vật chất.` }));
 }
 const assets = await list('/assets');
 async function asset(code, equipmentCode, room, description) {
   let item = assets.find(a => a.assetCode === code);
   if (!item) {
     item = await post('/assets', { assetCode: code, equipmentTypeId: types.find(t => t.code === equipmentCode).id,
-      locationId: room.id, serialNumber: `NX-DEMO-${code}`, description, purchasedAt: '2025-08-15', warrantyUntil: '2028-08-15' });
+      locationId: room.id, serialNumber: `NX-${code}`, description, purchasedAt: '2025-08-15', warrantyUntil: '2028-08-15' });
     assets.push(item);
   }
   return item;
 }
 for (const room of rooms) {
-  const number = room.code.replace('DEMO-ROOM-', '');
-  await asset(`DEMO-PRJ-${number}`, 'PROJECTOR', room, `Máy chiếu Epson EB-X49 · ${room.name} · tài sản giả lập`);
-  await asset(`DEMO-AC-${number}`, 'AIR_CONDITIONER', room, `Điều hòa Daikin inverter 2 HP · ${room.name} · tài sản giả lập`);
+  const number = room.code.replace('C2-ROOM-', '');
+  await asset(`C2-PRJ-${number}`, 'PROJECTOR', room, `Máy chiếu Epson EB-X49 · ${room.name}`);
+  await asset(`C2-AC-${number}`, 'AIR_CONDITIONER', room, `Điều hòa Daikin inverter 2 HP · ${room.name}`);
 }
-for (const [suffix, targetStatus, reason] of [
-  ['SPARE', 'ACTIVE', null], ['MAINT', 'UNDER_MAINTENANCE', 'Vệ sinh định kỳ dàn lạnh và kiểm tra áp suất.'],
-  ['BROKEN', 'OUT_OF_SERVICE', 'Hỏng bo điều khiển; chờ linh kiện thay thế.'], ['RETIRED', 'RETIRED', 'Thiết bị hết vòng đời, đã bàn giao thay mới.'],
+for (const [suffix, description, targetStatus, reason] of [
+  ['SPARE', 'Điều hòa dự phòng', 'ACTIVE', null], ['MAINT', 'Điều hòa đang bảo trì', 'UNDER_MAINTENANCE', 'Vệ sinh định kỳ dàn lạnh và kiểm tra áp suất.'],
+  ['BROKEN', 'Điều hòa chờ sửa chữa', 'OUT_OF_SERVICE', 'Hỏng bo điều khiển; chờ linh kiện thay thế.'], ['RETIRED', 'Điều hòa đã thanh lý', 'RETIRED', 'Thiết bị hết vòng đời, đã bàn giao thay mới.'],
 ]) {
-  const code = `DEMO-AC-${suffix}`;
+  const code = `C2-AC-${suffix}`;
   const existed = assets.some(a => a.assetCode === code);
-  const item = await asset(code, 'AIR_CONDITIONER', rooms[0], `Điều hòa dự phòng · ${suffix} · dữ liệu demo`);
+  const item = await asset(code, 'AIR_CONDITIONER', rooms[0], description);
   if (!existed && targetStatus !== 'ACTIVE') await post(`/assets/${item.id}/status`, { targetStatus, reason, version: item.version });
 }
 
@@ -156,31 +157,29 @@ function field(fieldKey, label, fieldType, validationRules = {}, extra = {}) {
   return { fieldKey, label, fieldType, validationRules, required: true, active: true, displayOrder: 0, options: [], ...extra };
 }
 const categorySpecs = [
-  { key: 'HVAC', name: 'Điều hòa · Campus thực hành', skill: 'HVAC', priority: 'NORMAL', equipment: true,
-    fields: [field('room_number', 'Số phòng', 'TEXT', { maxLength: 30 }),
-      field('symptom', 'Hiện tượng', 'SELECT', {}, { options: [
+  { key: 'HVAC', name: 'Điều hòa', description: 'Điều hòa không mát, chảy nước hoặc phát tiếng ồn.', skill: 'HVAC', priority: 'NORMAL', equipment: true,
+    fields: [field('symptom', 'Hiện tượng', 'SELECT', {}, { options: [
         { optionValue: 'NOT_COOLING', optionLabel: 'Không mát', displayOrder: 0, active: true },
         { optionValue: 'WATER_LEAK', optionLabel: 'Chảy nước', displayOrder: 1, active: true },
         { optionValue: 'NOISE', optionLabel: 'Tiếng ồn bất thường', displayOrder: 2, active: true }] }),
       field('occurred_at', 'Thời điểm phát hiện', 'DATETIME')] },
-  { key: 'PROJECTOR', name: 'Máy chiếu · Campus thực hành', skill: 'PROJECTOR', priority: 'NORMAL', equipment: true,
-    fields: [field('asset_code', 'Mã thiết bị', 'TEXT', { minLength: 3, maxLength: 80 }),
-      field('indicator_description', 'Đèn báo và hiện tượng', 'TEXTAREA', { minLength: 10, maxLength: 500 }),
+  { key: 'PROJECTOR', name: 'Máy chiếu', description: 'Sự cố hình ảnh, tín hiệu và đèn báo máy chiếu.', skill: 'PROJECTOR', priority: 'NORMAL', equipment: true,
+    fields: [field('indicator_description', 'Đèn báo và hiện tượng', 'TEXTAREA', { minLength: 10, maxLength: 500 }),
       field('screen_image', 'Ảnh minh họa sự cố', 'IMAGE', { minFiles: 1, maxFiles: 3, maxSizeBytes: 5242880, allowedTypes: ['image/png', 'image/jpeg'] })] },
-  { key: 'WATER', name: 'Cấp thoát nước · Campus thực hành', skill: 'PLUMBING', priority: 'HIGH', equipment: false,
+  { key: 'WATER', name: 'Cấp thoát nước', description: 'Rò rỉ nước, vòi hỏng hoặc đường thoát bị tắc.', skill: 'PLUMBING', priority: 'HIGH', equipment: false,
     fields: [field('precise_location', 'Vị trí rò rỉ cụ thể', 'TEXTAREA', { minLength: 10, maxLength: 500 }),
       field('leak_image', 'Ảnh minh họa vị trí', 'IMAGE', { minFiles: 1, maxFiles: 3, maxSizeBytes: 5242880, allowedTypes: ['image/png', 'image/jpeg'] })] },
-  { key: 'SAFETY', name: 'An toàn cơ sở vật chất · Campus thực hành', skill: 'SAFETY', priority: 'URGENT', equipment: false,
+  { key: 'SAFETY', name: 'An toàn cơ sở vật chất', description: 'Nguy cơ mất an toàn tại phòng học và khu vực chung.', skill: 'SAFETY', priority: 'URGENT', equipment: false,
     fields: [field('impact_scope', 'Phạm vi ảnh hưởng', 'TEXTAREA', { minLength: 20, maxLength: 1000 }),
       field('people_affected', 'Số người có thể bị ảnh hưởng', 'NUMBER', { min: 1, max: 500 })] },
 ];
 const categories = await get('/admin/categories');
 const forms = {};
 for (const spec of categorySpecs) {
-  const code = `DEMO_${spec.key}`;
+  const code = spec.key;
   let category = categories.find(c => c.code === code);
   if (!category) category = await post('/admin/categories', { code, name: spec.name,
-    description: 'Tình huống giả lập sát thực tế để trình diễn toàn bộ quy trình xử lý.',
+    description: spec.description,
     assetPolicy: spec.equipment ? 'REQUIRED' : 'OPTIONAL', locationRequired: true, defaultPriority: spec.priority, active: true });
   const versions = await get(`/admin/categories/${category.id}/form-versions`);
   let form;
@@ -232,37 +231,39 @@ for (let stage = 0; stage < states.length; stage++) {
     const spec = categorySpecs[kindIndex];
     const index = stage * 4 + kindIndex;
     const marker = `DEMO-${String(index + 1).padStart(2, '0')}`;
+    const filePrefix = `su-co-${String(index + 1).padStart(2, '0')}`;
     const scenario = situations[spec.key][stage % 3];
     const room = rooms[index % rooms.length];
     const incidentLocation = spec.key === 'SAFETY' && stage % 3 === 2 ? commonArea : room;
     const reporter = accounts[requesterKeys[index % requesterKeys.length]];
     const tech = accounts[technicianFor[spec.key]];
-    let ticket = existingTickets.find(t => t.title.startsWith(`[${marker}] `));
+    const title = `${scenario[0]} · ${incidentLocation.name}`;
+    let ticket = existingTickets.find(t => t.id === journal[marker]?.id || t.title === title || t.title.startsWith(`[${marker}] `));
     if (ticket && journal[marker]?.complete !== false) {
       demoTickets.push(await get(`/tickets/${ticket.id}`));
       continue;
     }
     const { category, form } = forms[spec.key];
-    const equipment = assets.find(a => a.assetCode === `DEMO-${spec.key === 'HVAC' ? 'AC' : 'PRJ'}-${room.code.replace('DEMO-ROOM-', '')}`);
+    const equipment = assets.find(a => a.assetCode === `C2-${spec.key === 'HVAC' ? 'AC' : 'PRJ'}-${room.code.replace('C2-ROOM-', '')}`);
     const imageField = spec.fields.find(f => f.fieldType === 'IMAGE');
     if (!ticket) {
       checkpoint(marker, { complete: false, target: states[stage] });
       const values = {
-        room_number: room.name, symptom: scenario[2], occurred_at: new Date(Date.now() - 3600000).toISOString(),
-        asset_code: equipment?.assetCode, indicator_description: scenario[1],
+        symptom: scenario[2], occurred_at: new Date(Date.now() - 3600000).toISOString(),
+        indicator_description: scenario[1],
         precise_location: `${room.name}, khu bồn rửa gần hành lang. ${scenario[1]}`,
         impact_scope: `${scenario[1]} Khoảng 35 sinh viên và giảng viên sử dụng khu vực này.`, people_affected: 35,
       };
       const payload = { categoryId: category.id, formVersionId: form.id,
         locationId: incidentLocation.id,
         ...(spec.equipment ? { assetId: equipment.id } : {}),
-        title: `[${marker}] ${scenario[0]} · ${incidentLocation.name}`,
-        description: `${scenario[1]}\nBộ dữ liệu demo giả lập; ảnh đính kèm là sơ đồ minh họa.`,
+        title,
+        description: `${scenario[1]}\nẢnh đính kèm là sơ đồ minh họa.`,
         dynamicValues: spec.fields.filter(f => f.fieldType !== 'IMAGE').map(f => ({ fieldKey: f.fieldKey, value: values[f.fieldKey] })),
         attachments: imageField ? [{ fileIndex: 0, fieldKey: imageField.fieldKey }] : [] };
       const body = new FormData();
       body.append('ticket', new Blob([JSON.stringify(payload)], { type: 'application/json' }), 'ticket.json');
-      if (imageField) body.append('files', new Blob([readFileSync(path.join(root, 'infrastructure/demo/evidence', `${spec.key.toLowerCase()}.png`))], { type: 'image/png' }), `${marker}-minh-hoa.png`);
+      if (imageField) body.append('files', new Blob([readFileSync(path.join(root, 'infrastructure/demo/evidence', `${spec.key.toLowerCase()}.png`))], { type: 'image/png' }), `${filePrefix}-minh-hoa.png`);
       ticket = await post('/tickets', body, reporter.token);
       created++;
     }
@@ -297,7 +298,7 @@ for (let stage = 0; stage < states.length; stage++) {
         if (!ticket.attachments.some(a => a.attachmentType === 'WORK_RESULT')) {
           const body = new FormData();
           body.append('metadata', JSON.stringify({ attachmentType: 'WORK_RESULT' }));
-          body.append('files', new Blob([readFileSync(path.join(root, 'infrastructure/demo/evidence/result.png'))], { type: 'image/png' }), `${marker}-ket-qua-minh-hoa.png`);
+          body.append('files', new Blob([readFileSync(path.join(root, 'infrastructure/demo/evidence/result.png'))], { type: 'image/png' }), `${filePrefix}-ket-qua-minh-hoa.png`);
           await post(`/tickets/${ticket.id}/attachments`, body, tech.token);
         }
         await post(`/tickets/${ticket.id}/resolve`, { version: ticket.version, resolutionOutcome: 'FIXED', resolutionSummary: scenario[3] }, tech.token); await refresh();

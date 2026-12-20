@@ -18,6 +18,7 @@ export function LoginForm({ onSubmit }) {
       password: '',
     },
   })
+  const emailField = register('email')
 
   return (
     <Form onSubmit={handleSubmit(onSubmit)} noValidate>
@@ -29,7 +30,12 @@ export function LoginForm({ onSubmit }) {
           placeholder="Email của bạn"
           disabled={isSubmitting}
           isInvalid={Boolean(errors.email)}
-          {...register('email')}
+          {...emailField}
+          onChange={(event) => {
+            // Remove pasted leading whitespace before updating form state.
+            event.target.value = event.target.value.replace(/^[\s\u200B\u2060]+/u, '')
+            void emailField.onChange(event)
+          }}
         />
         <Form.Control.Feedback type="invalid">
           {errors.email?.message}

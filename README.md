@@ -47,6 +47,12 @@ Mở [frontend](http://localhost:5173), [Swagger](http://localhost:8080/swagger-
 
 Để có dữ liệu trình diễn, sau khi backend chạy, dùng `.\infrastructure\demo\seed-demo.ps1`. Script bổ sung 13 tài khoản, 24 địa điểm, 36 thiết bị và 24 phiếu qua API thật. Tài khoản và kịch bản demo nằm ở phụ lục 7.2–7.3 trong báo cáo.
 
+Để bổ sung bốn tài khoản `requester123@gmail.com`, `tech123@gmail.com`, `manager123@gmail.com`, `admin123@gmail.com` (mật khẩu `User@123`) và bảo đảm mỗi phòng có tài sản, chạy `node infrastructure/demo/ensure-role-accounts-and-room-assets.mjs`. Script chỉ kết nối API local và có thể chạy lại mà không tạo trùng dữ liệu.
+
+Để thêm tài sản TIVI mẫu vào các phòng đang hoạt động và phát hành biểu mẫu “Màn hình TIVI hỏng”, chạy `node infrastructure/demo/publish-tv-category.mjs` sau script tạo tài khoản. Script này cũng có thể chạy lại mà không tạo trùng dữ liệu.
+
+Để mở rộng mỗi tòa đang hoạt động lên 4 tầng, mỗi tầng 6 phòng, chạy `node infrastructure/demo/expand-campus-locations.mjs`. Sau đó chạy lại hai script tài sản ở trên để gắn máy chiếu và TIVI mẫu cho các phòng mới.
+
 ## Tài liệu chính thức
 
 Bộ tài liệu cho lớp **SE1910**, **Group 2**, giảng viên **PhucPT**. MSSV để trống. Thư mục `docs` chỉ giữ báo cáo theo Part 4.1 và PowerPoint theo Part 4.2 của đề SBA301.

@@ -60,6 +60,8 @@ class CategoryControllerMvcTest {
         var requester = jwt().authorities(new SimpleGrantedAuthority("ROLE_REQUESTER"));
         mvc.perform(get("/api/v1/categories?active=false").with(requester)).andExpect(status().isOk()).andExpect(content().json("[]"));
         verify(service).categories(false);
+        mvc.perform(get("/api/v1/categories?reportable=true").with(requester)).andExpect(status().isOk()).andExpect(content().json("[]"));
+        verify(service).reportableCategories();
         mvc.perform(get("/api/v1/categories/1/published-form").with(requester)).andExpect(status().isOk());
         mvc.perform(get("/api/v1/sla-policies?active=true").with(requester)).andExpect(status().isOk());
     }

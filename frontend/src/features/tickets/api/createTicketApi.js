@@ -3,7 +3,7 @@ import { httpClient } from '../../../shared/api/httpClient'
 export const createTicketApi = {
   async categories(signal) {
     return (
-      await httpClient.get('/categories', { params: { active: true }, signal })
+      await httpClient.get('/categories', { params: { active: true, reportable: true }, signal })
     ).data
   },
   async form(id, signal) {

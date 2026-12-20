@@ -675,6 +675,11 @@ select {
 .login-card .form-group {
   margin-bottom: 20px;
 }
+.login-card .form-control {
+  padding-left: 12px;
+  text-indent: 0;
+  text-align: left;
+}
 .login-submit {
   margin-top: 12px;
   padding-block: 13px;

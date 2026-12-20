@@ -40,6 +40,8 @@ public interface CategoryFormVersionRepository extends JpaRepository<CategoryFor
      */
     Optional<CategoryFormVersion> findByCategoryIdAndFormStatus(Long categoryId, FormStatus formStatus);
 
+    boolean existsByCategoryIdAndFormStatus(Long categoryId, FormStatus formStatus);
+
     /**
      * Returns all form versions for the given category ordered by
      * {@code version_number} ascending.

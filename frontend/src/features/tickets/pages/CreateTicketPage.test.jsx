@@ -57,6 +57,113 @@ async function fill(user) {
   await user.type(screen.getByLabelText('Mô tả *'), 'Details')
   await user.click(await screen.findByRole('button', { name: 'Chọn Room' }))
 }
+it('shows empty-field errors inline without a validation summary', async () => {
+  const { api, user } = open()
+  await screen.findByRole('option', { name: 'Thiết bị phòng học' })
+  await user.selectOptions(screen.getByLabelText('Danh mục *'), '1')
+  await screen.findByText(/Biểu mẫu phiên bản/)
+  await user.click(screen.getByRole('button', { name: 'Gửi phiếu' }))
+
+  expect(screen.getByText('Nhập tiêu đề sự cố.')).toHaveAttribute(
+    'id',
+    'title-error',
+  )
+  expect(screen.getByText('Mô tả sự cố.')).toHaveAttribute(
+    'id',
+    'description-error',
+  )
+  expect(screen.getByText('Chọn địa điểm.')).toHaveAttribute(
+    'id',
+    'locationId-error',
+  )
+  expect(
+    screen.queryByText('Kiểm tra các trường bên dưới.'),
+  ).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Tiêu đề *')).toHaveFocus()
+  expect(api.submit).not.toHaveBeenCalled()
+})
+it('omits the retired equipment code field and allows submission without it', async () => {
+  const { api, user } = open({
+    form: vi.fn(async () => ({
+      ...createFormFixture,
+      minAttachments: 0,
+      fields: [
+        ...createFormFixture.fields,
+        {
+          id: 10,
+          fieldKey: 'asset_code',
+          fieldType: 'TEXT',
+          label: 'Mã thiết bị',
+          active: false,
+          required: true,
+        },
+      ],
+    })),
+  })
+  await fill(user)
+  expect(screen.queryByLabelText(/Mã thiết bị/)).not.toBeInTheDocument()
+  expect(screen.getByText(/9 trường/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Gửi phiếu' }))
+  await screen.findByText('Created detail')
+  expect(api.submit).toHaveBeenCalledTimes(1)
+})
+it.each([true, false])(
+  'uses section 3 for one upload that satisfies evidence requirements (image field: %s)',
+  async (hasImageField) => {
+    const { api, user } = open({
+      form: vi.fn(async () => ({
+        ...createFormFixture,
+        minAttachments: 1,
+        fields: [
+          {
+            ...createFormFixture.fields.find(
+              (field) => field.fieldType === 'IMAGE',
+            ),
+            active: hasImageField,
+            required: true,
+            validationRules: { minFiles: 1, maxFiles: 3 },
+          },
+        ],
+      })),
+    })
+    await fill(user)
+    const section = screen
+      .getByRole('heading', { name: '3. Nội dung biểu mẫu' })
+      .closest('.card')
+    const picker = screen.getByLabelText('Ảnh tình trạng hiện tại thiết bị *')
+    expect(section).toContainElement(picker)
+    expect(document.querySelectorAll('input[type="file"]')).toHaveLength(1)
+    expect(
+      screen.queryByRole('heading', { name: '4. Ảnh minh chứng' }),
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Gửi phiếu' }))
+    expect(api.submit).not.toHaveBeenCalled()
+    expect(
+      screen.getByText('Cần ít nhất 1 ảnh minh chứng.'),
+    ).toBeInTheDocument()
+
+    await user.upload(
+      picker,
+      new File(['image'], 'current-condition.png', { type: 'image/png' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Gửi phiếu' }))
+    await screen.findByText('Created detail')
+    expect(api.submit).toHaveBeenCalledTimes(1)
+    const payload = api.submit.mock.calls[0][0]
+    expect(payload.getAll('files')).toHaveLength(1)
+    const ticket = JSON.parse(
+      await new Promise((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.readAsText(payload.get('ticket'))
+      }),
+    )
+    expect(ticket.attachments).toEqual([
+      hasImageField ? { fileIndex: 0, fieldKey: 'field8' } : { fileIndex: 0 },
+    ])
+  },
+)
 it('renders all nine fields and submits once while pending then routes to detail', async () => {
   let resolve
   const { api, user, router } = open({
@@ -69,7 +176,9 @@ it('renders all nine fields and submits once while pending then routes to detail
   })
   await fill(user)
   expect(screen.getByLabelText('Số lượng')).toBeInTheDocument()
-  expect(screen.getByLabelText('Ảnh thiết bị')).toHaveAttribute('type', 'file')
+  expect(
+    screen.getByLabelText(/Ảnh tình trạng hiện tại thiết bị/),
+  ).toHaveAttribute('type', 'file')
   await user.type(screen.getByLabelText('Số lượng'), '0')
   await user.selectOptions(screen.getByLabelText('Có thể sử dụng'), 'false')
   await user.dblClick(screen.getByRole('button', { name: 'Gửi phiếu' }))
@@ -94,7 +203,17 @@ it.each([400, 401, 403, 404, 413, 415, 422, 500])(
     })
     await fill(user)
     await user.click(screen.getByRole('button', { name: 'Gửi phiếu' }))
-    await screen.findAllByText(/Server title error/)
+    expect(await screen.findByText('Server title error')).toHaveAttribute(
+      'id',
+      'title-error',
+    )
+    expect(
+      screen.queryByText(/title: Server title error/),
+    ).not.toBeInTheDocument()
+    if (status === 400)
+      expect(
+        screen.queryByText('Kiểm tra lại các trường được đánh dấu.'),
+      ).not.toBeInTheDocument()
     expect(screen.getByLabelText('Tiêu đề *')).toHaveValue('Broken')
   },
 )
@@ -134,7 +253,7 @@ it('previews, removes and revokes evidence URLs', async () => {
   const { user } = open()
   await fill(user)
   await user.upload(
-    screen.getByLabelText('Ảnh thiết bị'),
+    screen.getByLabelText(/Ảnh tình trạng hiện tại thiết bị/),
     new File(['x'], 'photo.png', { type: 'image/png' }),
   )
   expect(
@@ -185,7 +304,7 @@ it.each([413, 415])('keeps selected evidence after HTTP %s', async (status) => {
   })
   await fill(user)
   await user.upload(
-    screen.getByLabelText('Ảnh thiết bị'),
+    screen.getByLabelText(/Ảnh tình trạng hiện tại thiết bị/),
     new File(['sample'], 'keep.png', { type: 'image/png' }),
   )
   await user.click(screen.getByRole('button', { name: 'Gửi phiếu' }))
@@ -235,7 +354,7 @@ it('hides asset input for forbidden categories', async () => {
 it('rejects excessive image count and size before adding evidence', async () => {
   const { user } = open()
   await fill(user)
-  const picker = screen.getByLabelText('Ảnh minh chứng chung')
+  const picker = screen.getByLabelText(/Ảnh tình trạng hiện tại thiết bị/)
   await user.upload(
     picker,
     Array.from(

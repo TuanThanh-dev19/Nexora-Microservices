@@ -39,7 +39,7 @@ it('shows the submitted values and linked evidence in the mock detail', async ()
   await user.selectOptions(screen.getByLabelText('Có thể sử dụng'), 'false')
   await user.selectOptions(screen.getByLabelText('Triệu chứng'), ['a', 'b'])
   await user.upload(
-    screen.getByLabelText('Ảnh thiết bị'),
+    screen.getByLabelText(/Ảnh tình trạng hiện tại thiết bị/),
     new File(['image'], 'linked.png', { type: 'image/png' }),
   )
   await user.click(screen.getByRole('button', { name: 'Gửi phiếu' }))
@@ -80,7 +80,7 @@ it('shows a failed preview as an error and keeps the entered title', async () =>
   await user.type(screen.getByLabelText('Mô tả *'), 'Details')
   await user.click(screen.getByRole('button', { name: 'Chọn Phòng A101' }))
   await user.upload(
-    screen.getByLabelText('Ảnh minh chứng chung'),
+    screen.getByLabelText(/Ảnh tình trạng hiện tại thiết bị/),
     new File(['image'], 'general.png', { type: 'image/png' }),
   )
   await user.click(screen.getByRole('button', { name: 'Gửi phiếu' }))

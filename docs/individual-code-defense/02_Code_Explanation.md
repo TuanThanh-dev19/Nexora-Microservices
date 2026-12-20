@@ -47,9 +47,40 @@ sequenceDiagram
 
 **Processing:** `useTicketSearchParams` giữ query string; `ticketApi.search` tạo URLSearchParams thay vì ép locationId sang Number. Controller gọi `TicketListQuery.from(MultiValueMap)`: chặn tham số lạ/lặp, pagination/range/sort sai; sort thêm `id ASC` phá hòa. `AuthService.getCurrentUser` đọc user ACTIVE và roles hiện tại từ DB. `TicketReadService.list` ghép **visibility AND filters** trước phân trang/count.
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketReadService.java|public PageResponse<TicketSummaryResponse> list|6}}
+[backend/src/main/java/com/nexora/ticket/service/TicketReadService.java:64](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketReadService.java:64)
 
-{{code|backend/src/main/java/com/nexora/ticket/repository/TicketSpecifications.java|public static Specification<Ticket> visibleTo|19}}
+```java
+    public PageResponse<TicketSummaryResponse> list(Jwt jwt, TicketListQuery query) {
+        CurrentUserResponse viewer = viewer(jwt);
+        var scope = TicketSpecifications.visibleTo(viewer.id(), roles(viewer));
+        return PageResponse.from(tickets.findAll(scope.and(TicketSpecifications.filters(query)), query.pageable())
+                .map(mapper::summary));
+    }
+```
+
+[backend/src/main/java/com/nexora/ticket/repository/TicketSpecifications.java:17](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/repository/TicketSpecifications.java:17)
+
+```java
+    public static Specification<Ticket> visibleTo(Long userId, Set<RoleCode> roles) {
+        return (root, query, cb) -> {
+            if (roles.contains(RoleCode.ADMIN) || roles.contains(RoleCode.MANAGER)) return cb.conjunction();
+            var access = new ArrayList<Predicate>();
+            if (roles.contains(RoleCode.REQUESTER)) access.add(cb.equal(root.get("reporter").get("id"), userId));
+            if (roles.contains(RoleCode.TECHNICIAN)) {
+                var assignment = query.subquery(Long.class);
+                var assigned = assignment.from(TicketAssignment.class);
+                assignment.select(assigned.get("id")).where(
+                        cb.equal(assigned.get("ticketId"), root.get("id")),
+                        cb.equal(assigned.get("technicianId"), userId));
+                access.add(cb.exists(assignment));
+            }
+            return cb.or(access.toArray(Predicate[]::new));
+        };
+    }
+
+    public static Specification<Ticket> filters(TicketListQuery filters) {
+        return (root, query, cb) -> {
+```
 
 Giải thích `visibleTo`: Manager/Admin không bị giới hạn scope; Requester theo reporter; Technician theo **từng có assignment**, không chỉ active. User nhiều role nhận hợp các quyền qua OR. EXISTS không nhân đôi ticket khi một người có nhiều assignment. Bộ lọc sau đó dùng AND, không được OR với visibility vì có thể mở rộng quyền.
 
@@ -57,7 +88,23 @@ Giải thích `visibleTo`: Manager/Admin không bị giới hạn scope; Request
 
 `detail` tìm **id AND scope** trước khi đọc con. Sau đó lấy `ticket.getFormVersion().getId()`, query fields/options cùng stored version; đọc raw values, status history, REPORT_EVIDENCE/WORK_RESULT metadata và assignment trail. Mapper không trả JPA entity, password hash hay storage key. `valueJson` được trả nguyên chuỗi; IMAGE thể hiện bằng attachment gắn field.
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketReadService.java|public TicketDetailResponse detail|13}}
+[backend/src/main/java/com/nexora/ticket/service/TicketReadService.java:71](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketReadService.java:71)
+
+```java
+    public TicketDetailResponse detail(Jwt jwt, Long ticketId) {
+        CurrentUserResponse viewer = viewer(jwt);
+        var ticket = tickets.findOne(TicketSpecifications.visibleTo(viewer.id(), roles(viewer))
+                .and(TicketSpecifications.id(ticketId))).orElseThrow(() ->
+                        new ResourceNotFoundException("The requested ticket is unavailable."));
+        Long formVersionId = ticket.getFormVersion().getId();
+        var storedFields = fields.findByFormVersionIdOrderByDisplayOrderAscIdAsc(formVersionId);
+        var storedOptions = options.findByFieldDefinitionFormVersionIdOrderByDisplayOrderAscIdAsc(formVersionId);
+        var dynamicValues = values.findByTicketIdOrderByFieldOrder(ticketId);
+        var statusHistory = history.findByTicketIdOrderByChangedAtAscIdAsc(ticketId);
+        var attachmentMetadata = attachments.findByTicketIdAndAttachmentTypeInOrderByCreatedAtAscIdAsc(ticketId,
+                List.of(AttachmentType.REPORT_EVIDENCE, AttachmentType.WORK_RESULT));
+        var assignmentHistory = assignments.findByTicketIdOrderByAssignedAtDescIdDesc(ticketId).stream()
+```
 
 **Output/Error:** PageResponse hoặc TicketDetailResponse; invalid query 400, user không hợp lệ 401, thiếu role phù hợp 403, ticket mất/ngoài scope cùng thông báo 404. UI ưu tiên error trước cached data; retry query chỉ tối đa một lần bổ sung cho network/5xx (`retryTicketQuery`), không retry 4xx.
 
@@ -73,7 +120,18 @@ Giải thích `visibleTo`: Manager/Admin không bị giới hạn scope; Request
 
 **Purpose/Input:** service tạo/sửa entity, repository persist/load; bảo vệ quan hệ identity, technician và Ticket. Các object liên quan phải tồn tại trước; không cascade persist các reference tùy tiện.
 
-{{code|backend/src/main/java/com/nexora/user/entity/TechnicianProfile.java|    @MapsId|8}}
+[backend/src/main/java/com/nexora/user/entity/TechnicianProfile.java:34](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/user/entity/TechnicianProfile.java:34)
+
+```java
+    @MapsId
+    @OneToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "technician_id", nullable = false)
+    private AppUser user;
+
+    @Positive
+    @Column(name = "max_active_tickets", nullable = false)
+    private int maxActiveTickets = DEFAULT_MAX_ACTIVE_TICKETS;
+```
 
 `TechnicianProfile` dùng ID của AppUser làm PK/FK nhờ MapsId: một profile gắn đúng một user, không sinh identity người khác. Constructor `requirePersistedUser` đòi user có ID; `requirePositiveCapacity` chặn <=0; `@Version` phát hiện stale profile update. TechnicianSkill/TechnicianServiceArea dùng composite IDs; proficiency 1–5. **Direct coverage repository** trong persistence không tự duyệt descendant; coverage theo ancestor trong eligibility là bước nghiệp vụ sau.
 
@@ -81,7 +139,13 @@ Giải thích `visibleTo`: Manager/Admin không bị giới hạn scope; Request
 
 `Ticket` cố định category và formVersion bằng `updatable=false`, constructor `requireMatchingFormVersion` chặn form thuộc category khác; default SUBMITTED; `@Version` là expected version của workflow. LAZY/no cascade tránh ghi/xóa nhầm các catalog/users.
 
-{{code|backend/src/main/java/com/nexora/ticket/entity/Ticket.java|    @Version|3}}
+[backend/src/main/java/com/nexora/ticket/entity/Ticket.java:128](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/entity/Ticket.java:128)
+
+```java
+    @Version
+    @Column(nullable = false)
+    private Long version;
+```
 
 `TicketFieldValue` lưu `value_json` là String trong NVARCHAR(MAX), kiểm field thuộc form đã lưu. Nó không thay thế validator kiểu/required/range của create service. `TicketStatusHistory` giữ action/from/to/actor/time, kể cả cùng trạng thái như REASSIGN. `TicketAttachment` chỉ giữ metadata và opaque storage key, không lưu bytes vào row.
 
@@ -95,7 +159,20 @@ Giải thích `visibleTo`: Manager/Admin không bị giới hạn scope; Request
 
 **Purpose/Input:** service đưa status hiện tại + TicketAction để lấy transition được phép. Không cho client tự chọn arbitrary target status. SUBMIT dùng NEW_REQUEST metadata, không thêm pseudo-status vào DB.
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketWorkflowContract.java|public static TicketTransitionDefinition requireTransition|10}}
+[backend/src/main/java/com/nexora/ticket/service/TicketWorkflowContract.java:81](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketWorkflowContract.java:81)
+
+```java
+    public static TicketTransitionDefinition requireTransition(TicketStatus sourceStatus, TicketAction action) {
+        TicketStatus requiredSource = Objects.requireNonNull(sourceStatus, "sourceStatus is required");
+        TicketTransitionDefinition definition = definitionFor(action);
+        if (definition.source() != EXISTING_TICKET
+                || !definition.allowedSourceStatuses().contains(requiredSource)) {
+            throw new InvalidStateTransitionException(
+                    "Action " + action + " is not allowed from ticket status " + requiredSource);
+        }
+        return definition;
+    }
+```
 
 **Processing/state/output:** lookup action; kiểm source type và source statuses; trả immutable TicketTransitionDefinition hoặc InvalidStateTransitionException. Definition giữ roles/scopes, reason required, requirements/effects; `verifyCompleteness` kiểm đủ action, duy nhất SUBMIT là creation, terminal không có outgoing action. **Hàm này không tự kiểm user/reason/eligibility, không update Ticket, không ghi history.** Service phải thực hiện các bước đó.
 
@@ -109,9 +186,37 @@ Giải thích `visibleTo`: Manager/Admin không bị giới hạn scope; Request
 
 **Processing:** request reader strict kiểm kiểu/thuộc tính; `getViewer` kiểm current user; Manager/Admin; `lockedTicket` đọc Ticket bằng PESSIMISTIC_WRITE, so version **trước** state transition. Review đổi UNDER_REVIEW và ghi BEGIN_REVIEW. Assign chặn active assignment có sẵn, khóa destination profile, đánh giá lại eligibility trong transaction, tạo assignment, đổi ASSIGNED và ghi ASSIGN history.
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java|private Ticket lockedTicket|10}}
+[backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java:542](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java:542)
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java|// Every assignment/configuration writer|12}}
+```java
+    private Ticket lockedTicket(Long ticketId, Long version, TicketAction action) {
+        // MANAGER/ADMIN have full visibility under TicketSpecifications.visibleTo.
+        // Do not preload the entity: the lock must read the previous writer's committed state.
+        Ticket ticket = ticketRepository.findByIdForUpdate(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("The requested ticket is unavailable."));
+        if (!Objects.equals(ticket.getVersion(), version)) throw new StaleWriteException();
+        TicketWorkflowContract.requireTransition(ticket.getStatus(), action);
+        return ticket;
+    }
+
+```
+
+[backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java:167](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java:167)
+
+```java
+        // Every assignment/configuration writer acquires Ticket before profile when both are needed.
+        profileRepository.findByIdForUpdate(request.technicianId());
+
+        EligibilityEvaluation evaluation = eligibilityService.evaluateCandidateForAssignment(ticket, request.technicianId());
+        if (!evaluation.isEligible()) {
+            String reasons = evaluation.reasons().stream()
+                    .map(EligibilityReason::code)
+                    .collect(Collectors.joining(", "));
+            throw new BusinessRuleException("Technician is not eligible: " + reasons);
+        }
+
+        AppUser actor = userRepository.findById(viewer.id())
+```
 
 `evaluateCandidateForAssignment` dùng Propagation.MANDATORY và refresh user/required skill/location ancestors bằng PESSIMISTIC_READ khi ghi. Đây là phần bạn bổ sung lên eligibility có sẵn. Candidate list chỉ là gợi ý tại lúc đọc; không thể tin trạng thái “đủ điều kiện” lúc mở modal.
 
@@ -133,7 +238,26 @@ Giải thích `visibleTo`: Manager/Admin không bị giới hạn scope; Request
 
 **Processing:** current Manager/Admin → Ticket lock → version → contract chỉ ASSIGNED → active assignment tồn tại → người mới khác người cũ → profile lock → kiểm eligibility tại thời điểm ghi → end assignment cũ → flush → insert replacement → touch Ticket → same-status REASSIGN history → flush/version mới.
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java|        current.end(now, request.reason());|16}}
+[backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java:229](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java:229)
+
+```java
+        current.end(now, request.reason());
+        // Release the filtered unique-index entry before Hibernate inserts the replacement.
+        // This flush is still inside the transaction: later failures also roll back the end.
+        assignmentRepository.flush();
+        TicketAssignment replacement = assignmentRepository.save(
+                new TicketAssignment(ticketId, request.technicianId(), actor.getId(), now));
+
+        // The status stays ASSIGNED, so explicitly dirty the Ticket for one @Version increment.
+        ticket.touch(now);
+        statusHistoryRepository.save(new TicketStatusHistory(ticket, TicketStatus.ASSIGNED, TicketStatus.ASSIGNED,
+                TicketAction.REASSIGN, request.reason(), actor, now));
+        ticketRepository.flush();
+        return new TicketActionResultResponse(ticketId, ticket.getStatus(), ticket.getVersion(),
+                mapper.assignment(replacement, evaluation.user(), actor));
+    }
+
+```
 
 Tại sao flush giữa end và insert? SQL có filtered unique index `uq_ticket_assignments_one_active ON ticket_id WHERE ended_at IS NULL`. Chỉ đổi object trong memory chưa chắc UPDATE được Hibernate chạy trước INSERT. Flush giải phóng entry active cũ trong **cùng transaction**, để insert mới hợp lệ. Nếu bước sau thất bại, cả UPDATE đã flush vẫn rollback.
 
@@ -143,9 +267,9 @@ Tại sao touch? Status vẫn ASSIGNED; nếu chỉ đổi bảng assignment/his
 
 **Error:** 400 malformed/missing reason; 403 sai vai trò; 404 thiếu Ticket/user đích; 409 version cũ; 422 sai trạng thái, cùng người, thiếu assignment hoặc không đủ eligibility. Không kết thúc assignment cũ trước khi kiểm xong eligibility. Nếu reassign và start tranh nhau: request giữ lock trước có thể thành công; request sau dùng version cũ nhận 409. Với version mới nhưng IN_PROGRESS, reassign vẫn bị state rule chặn.
 
-**Design/Change impact:** chỉ hỗ trợ ASSIGNED; chưa có unassign/IN_PROGRESS transfer/override/notification cho reassign. V12 mở `end_reason` từ 50 lên NVARCHAR(1000), đồng bộ DTO/parser/entity/UI, không sửa migration cũ. Nếu cho đổi khi IN_PROGRESS, phải quyết định công việc đang nhận, log/outcome/capacity, acceptedAt và trách nhiệm giữa người cũ/mới; sửa contract, service, UI, tests hai thứ tự cạnh tranh.
+**Design/Change impact:** chỉ hỗ trợ ASSIGNED; chưa có unassign/IN_PROGRESS transfer/override/notification cho reassign. V12 mở `end_reason` từ 500 lên NVARCHAR(1000), đồng bộ DTO/parser/entity/UI, không sửa migration cũ. Nếu cho đổi khi IN_PROGRESS, phải quyết định công việc đang nhận, log/outcome/capacity, acceptedAt và trách nhiệm giữa người cũ/mới; sửa contract, service, UI, tests hai thứ tự cạnh tranh.
 
-**Test nên mở:** `reassignFailureRollsBackEvenAfterTheOldAssignmentHasFlushed`, `reassignAndStartSerializeInBothOrders`, `reassignmentAndAssignmentCannotConsumeTheSameLastCapacitySlot` trong {{src|backend/src/test/java/com/nexora/ticket/testsupport/TicketActionApiContract.java|void reassignFailureRollsBackEvenAfterTheOldAssignmentHasFlushed}}.
+**Test nên mở:** `reassignFailureRollsBackEvenAfterTheOldAssignmentHasFlushed`, `reassignAndStartSerializeInBothOrders`, `reassignmentAndAssignmentCannotConsumeTheSameLastCapacitySlot` trong [TicketActionApiContract.java:328](D:/FA2026/SBA301/campusfix/backend/src/test/java/com/nexora/ticket/testsupport/TicketActionApiContract.java:328).
 
 ## 7. Reporter close và scope demo — UC25
 
@@ -155,7 +279,25 @@ Tại sao touch? Status vẫn ASSIGNED; nếu chỉ đổi bảng assignment/his
 
 **Processing:** lock Ticket → visibility → requester AND owner → version → contract RESOLVED/CLOSE → không có active assignment → `ticket.close(now)` → CLOSE history → flush. Không cho Manager đóng phiếu người khác bằng CLOSE; FORCE_CLOSE đang hoãn.
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java|        if (!roles.contains(RoleCode.REQUESTER) || !ticket.getReporter().getId().equals(viewer.id()))|15}}
+[backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java:505](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketAssignmentService.java:505)
+
+```java
+        if (!roles.contains(RoleCode.REQUESTER) || !ticket.getReporter().getId().equals(viewer.id())) {
+            throw new AccessDeniedException("Only the reporter with REQUESTER role can close the ticket.");
+        }
+
+        if (!Objects.equals(ticket.getVersion(), request.version())) {
+            throw new StaleWriteException();
+        }
+
+        TicketWorkflowContract.requireTransition(ticket.getStatus(), TicketAction.CLOSE);
+        if (assignmentRepository.existsByTicketIdAndEndedAtIsNull(ticketId)) {
+            throw new BusinessRuleException("A resolved ticket cannot have an active assignment.");
+        }
+
+        AppUser actor = userRepository.findById(viewer.id())
+                .orElseThrow(() -> new BadCredentialsException("Actor identity unavailable."));
+```
 
 **State/output:** status CLOSED, closedAt có giá trị, version tăng, thêm một history; resolutionOutcome/summary/resolvedAt được giữ nguyên. Không kết thúc assignment bất thường thay người dùng: nếu RESOLVED còn active assignment thì từ chối để lộ bất nhất cần xử lý.
 
@@ -165,7 +307,7 @@ Tại sao touch? Status vẫn ASSIGNED; nếu chỉ đổi bảng assignment/his
 
 **Change impact:** muốn Manager force-close phải thêm endpoint/DTO reason bắt buộc và quyền riêng; không nới điều kiện owner trong CLOSE. Muốn ảnh bắt buộc phải thống nhất kiểm ở resolve hay close, cập nhật UI/contract/test với phiếu cũ. Bật comments cần backend/API authorization và persistence trước khi đổi flag.
 
-**Test:** `closeTicket_reporterAndMixedRoles_preserveResolutionAndHistory`, `closeTicket_visibilityAndPermissionPrecedeVersionAndState`, `closeTicket_historyFailureRollsBackAllChanges`, `closeTicket_concurrentRequestsProduceExactlyOneSuccessAndOneStaleWrite` trong {{src|backend/src/test/java/com/nexora/ticket/testsupport/TechnicianWorkApiContract.java|void closeTicket_reporterAndMixedRoles_preserveResolutionAndHistory}}.
+**Test:** `closeTicket_reporterAndMixedRoles_preserveResolutionAndHistory`, `closeTicket_visibilityAndPermissionPrecedeVersionAndState`, `closeTicket_historyFailureRollsBackAllChanges`, `closeTicket_concurrentRequestsProduceExactlyOneSuccessAndOneStaleWrite` trong [TechnicianWorkApiContract.java:983](D:/FA2026/SBA301/campusfix/backend/src/test/java/com/nexora/ticket/testsupport/TechnicianWorkApiContract.java:983).
 
 ## 8. Upload ảnh kết quả — UC24
 
@@ -175,9 +317,31 @@ Tại sao touch? Status vẫn ASSIGNED; nếu chỉ đổi bảng assignment/his
 
 **Processing:** `TicketMultipartReader.readWorkResult` loại unknown/duplicate metadata/extra parts/type khác; service kiểm current user ACTIVE qua AuthService, lock Ticket, visibility, role TECHNICIAN/current active assignment, IN_PROGRESS. Validate **toàn batch trước ghi file**: count, không rỗng, mỗi file <=5 MiB, MIME JPEG/PNG, signature tương ứng, filename 1–255.
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketAttachmentUploadService.java|        validator.validateCount(files);|8}}
+[backend/src/main/java/com/nexora/ticket/service/TicketAttachmentUploadService.java:80](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketAttachmentUploadService.java:80)
 
-{{code|backend/src/main/java/com/nexora/ticket/service/TicketAttachmentUploadService.java|        for (var file : files) {|8|2}}
+```java
+        validator.validateCount(files);
+        for (var file : files) {
+            validator.validateSignature(file);
+            if (file.getOriginalFilename() == null || file.getOriginalFilename().isBlank()
+                    || file.getOriginalFilename().length() > 255)
+                throw TicketSubmissionException.invalid("files", "Image filename must contain 1–255 characters.");
+        }
+
+```
+
+[backend/src/main/java/com/nexora/ticket/service/TicketAttachmentUploadService.java:91](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/ticket/service/TicketAttachmentUploadService.java:91)
+
+```java
+        for (var file : files) {
+            var stored = storage.store(file);
+            cleanup.deleteOnRollback(stored.storageKey());
+            created.add(attachments.save(new TicketAttachment(ticket, null, uploader, AttachmentType.WORK_RESULT,
+                    stored.storageKey(), stored.originalFilename(), stored.contentType(), stored.size(), createdAt)));
+        }
+        attachments.flush();
+        return created.stream().map(mapper::attachment).toList();
+```
 
 Kiểm signature đọc prefix bytes theo MIME; không đủ để chứng minh file là ảnh giải mã được hoàn chỉnh, cũng không có quét malware/re-encode trong code này. Giới hạn request 30 MiB được mô tả/config multipart; không nhầm giới hạn batch upload với tổng số ảnh suốt đời Ticket.
 
@@ -191,7 +355,7 @@ Nếu upload giữ lock trước, resolve đợi metadata/file hoàn tất; nế
 
 **Design/Change impact:** cho PDF/video cần sửa cả UI validator, backend allowed MIME/signatures, storage/content contract và preview; không chỉ sửa input accept. Đổi quota 5 lên 10 phải cập nhật validator/UI/OpenAPI/request-size/tests. Chuyển S3 cần implementation FileStorageService và chiến lược cleanup/read, không đưa key thành public URL tùy tiện. Upload hiện giữ DB lock qua I/O file, đổi lại transaction dễ kiểm chứng nhưng tăng thời gian giữ khóa.
 
-**Test:** `validatesEntireBatchBeforeStorageAndAcceptsExactSizeLimit`, `cleansOnlyThisBatchOnStorageOrPersistenceFailure`, `uploadWaitsAndRechecksAfterResolveOrAssignmentChange`, `uploadHoldsTicketLockUntilFilesAndMetadataCommit` trong {{src|backend/src/test/java/com/nexora/ticket/testsupport/TicketAttachmentUploadApiContract.java|void validatesEntireBatchBeforeStorageAndAcceptsExactSizeLimit}}.
+**Test:** `validatesEntireBatchBeforeStorageAndAcceptsExactSizeLimit`, `cleansOnlyThisBatchOnStorageOrPersistenceFailure`, `uploadWaitsAndRechecksAfterResolveOrAssignmentChange`, `uploadHoldsTicketLockUntilFilesAndMetadataCommit` trong [TicketAttachmentUploadApiContract.java:255](D:/FA2026/SBA301/campusfix/backend/src/test/java/com/nexora/ticket/testsupport/TicketAttachmentUploadApiContract.java:255).
 
 ## 9. UI Technician, preview ảnh và Mongo foundation
 
@@ -205,7 +369,16 @@ Khi giảng viên yêu cầu trace backend: `TicketAssignmentService.start` ghi 
 
 `f615480` thêm `ticketApi.attachmentContent`: GET arraybuffer với bearer qua httpClient, kiểm MIME/nonempty, tạo Blob. Cách này xử lý vấn đề XHR/MSW giải mã blob thành text đã được ghi ngay trong comment code. Error JSON ở response nhị phân được TextDecoder/JSON.parse để UI hiểu detail/status.
 
-{{code|frontend/src/features/tickets/components/TicketAttachmentPreview.jsx|    const next = URL.createObjectURL(query.data)|6}}
+[frontend/src/features/tickets/components/TicketAttachmentPreview.jsx:29](D:/FA2026/SBA301/campusfix/frontend/src/features/tickets/components/TicketAttachmentPreview.jsx:29)
+
+```javascript
+    const next = URL.createObjectURL(query.data)
+    // The modal owns this URL; closing it also cancels an unfinished query.
+    // oxlint-disable-next-line react/set-state-in-effect
+    setPreview({ url: next, error: false })
+    return () => URL.revokeObjectURL(next)
+  }, [query.data])
+```
 
 `TicketAttachmentPreview` query key gồm viewer/ticket/attachment; `retry:false`, `gcTime:0`. Effect tạo object URL và revoke khi dữ liệu đổi/unmount; khi ảnh decode lỗi, nút tải không xuất hiện. Backend content đọc file riêng, kiểm quyền là `cf08221` của Thái. Đổi auth/storage có thể ảnh hưởng cả download/preview; không dùng đường dẫn storage nội bộ làm `img src`.
 
@@ -213,7 +386,20 @@ Khi giảng viên yêu cầu trace backend: `TicketAssignmentService.start` ghi 
 
 `c76bb07`: SQL giữ relational data; Mongo giữ documents theo SQL IDs dạng Long, không DBRef/cross-store FK. `SqlReferenceValidator` kiểm user/ticket trước tạo document. `LegacyDocumentBackfillRunner.run` đọc các bảng cũ khi Flyway target 7, upsert theo legacySqlId, verify counts, ghi SQL verification marker; V8 chỉ drop khi rỗng hoặc marker/count hợp lệ. Runner chạy sau startup nên không thể để V8 drop trước rồi mới mong backfill chạy.
 
-{{code|backend/src/main/java/com/nexora/audit/event/AfterCommitAuditEventListener.java|    @TransactionalEventListener|10}}
+[backend/src/main/java/com/nexora/audit/event/AfterCommitAuditEventListener.java:22](D:/FA2026/SBA301/campusfix/backend/src/main/java/com/nexora/audit/event/AfterCommitAuditEventListener.java:22)
+
+```java
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void persistAfterSqlCommit(AuditEventRequested event) {
+        try {
+            auditEventService.append(event.actorId(), event.action(), event.targetType(),
+                    event.targetId(), event.beforeData(), event.afterData(), event.reason());
+        } catch (RuntimeException exception) {
+            log.error("SQL transaction committed, but its audit event could not be written to MongoDB: "
+                    + "action={}, targetType={}, targetId={}",
+                    event.action(), event.targetType(), event.targetId(), exception);
+        }
+```
 
 `persistAfterSqlCommit` chỉ ghi Mongo sau SQL commit; catch/log lỗi vì không thể rollback SQL đã commit. Đây là best effort, chưa có durable outbox cho audit. Metadata listener tồn tại không chứng minh mọi Ticket action đã publish AuditEventRequested. Notification nghiệp vụ hiện tại có đóng góp sau của Oanh; phân biệt với audit foundation này.
 
@@ -232,7 +418,20 @@ Các mục “nguy cơ” bên dưới là suy luận trực tiếp từ patch, 
 5. **Kết quả/ảnh hưởng:** rõ JDBC type cho schema validation/binding. PR #20 mô tả fix tương thích SQL Server; không có log lỗi gốc trong patch để trích nguyên lỗi.
 6. **Evidence:** `6fbcce6` branch riêng; patch đã tích hợp trong `d69667f`. Hai file ở package user/entity.
 
-{{diff|d69667f|backend/src/main/java/com/nexora/user/entity/AppUser.java}}
+[Git diff d69667f: backend/src/main/java/com/nexora/user/entity/AppUser.java](https://github.com/TuanThanh-dev19/Nexora/commit/d69667f)
+
+```diff
+diff --git a/backend/src/main/java/com/nexora/user/entity/AppUser.java b/backend/src/main/java/com/nexora/user/entity/AppUser.java
+index e7fb5c2..8e065f4 100644
+--- a/backend/src/main/java/com/nexora/user/entity/AppUser.java
++++ b/backend/src/main/java/com/nexora/user/entity/AppUser.java
+@@ -10,0 +11 @@ import org.hibernate.annotations.Generated;
++import org.hibernate.annotations.JdbcTypeCode;
+@@ -11,0 +13 @@ import org.hibernate.generator.EventType;
++import org.hibernate.type.SqlTypes;
+@@ -50,0 +53 @@ public class AppUser {
++    @JdbcTypeCode(SqlTypes.VARCHAR)
+```
 
 ### B2. Lặp parse JWT subject và đọc options qua bước trung gian
 
@@ -243,7 +442,40 @@ Các mục “nguy cơ” bên dưới là suy luận trực tiếp từ patch, 
 5. **Ảnh hưởng:** giữ safe 401/404 và lịch sử form; form rỗng có thể vẫn query options rỗng. Không tuyên bố nhanh hơn vì không benchmark.
 6. **Evidence:** diff `cf0aa38` ở AuthService, TicketReadService, FieldOptionRepository, TicketResponseMapper và unit/SQL tests. **Commit này không sửa frontend** dù tài liệu refactor lịch sử có mô tả cả frontend; frontend URL handling đã có trong `1d4d54d`.
 
-{{diff|cf0aa38|backend/src/main/java/com/nexora/ticket/service/TicketReadService.java}}
+[Git diff cf0aa38: backend/src/main/java/com/nexora/ticket/service/TicketReadService.java](https://github.com/TuanThanh-dev19/Nexora/commit/cf0aa38)
+
+```diff
+diff --git a/backend/src/main/java/com/nexora/ticket/service/TicketReadService.java b/backend/src/main/java/com/nexora/ticket/service/TicketReadService.java
+index 4127818..7a9adbe 100644
+--- a/backend/src/main/java/com/nexora/ticket/service/TicketReadService.java
++++ b/backend/src/main/java/com/nexora/ticket/service/TicketReadService.java
+@@ -19 +18,0 @@ import com.nexora.category.repository.FieldOptionRepository;
+-import com.nexora.category.entity.FieldOption;
+@@ -70,9 +69,8 @@ public class TicketReadService {
+-        var storedFields = fields.findByFormVersionIdOrderByDisplayOrderAscIdAsc(ticket.getFormVersion().getId());
+-        var storedOptions = storedFields.isEmpty() ? List.<FieldOption>of()
+-                : options.findByFieldDefinitionIdInOrderByDisplayOrderAscIdAsc(
+-                        storedFields.stream().map(field -> field.getId()).toList());
+-        return mapper.detail(ticket, storedFields, storedOptions,
+-                values.findByTicketIdOrderByFieldOrder(ticketId),
+-                history.findByTicketIdOrderByChangedAtAscIdAsc(ticketId),
+-                attachments.findByTicketIdAndAttachmentTypeInOrderByCreatedAtAscIdAsc(ticketId,
+-                        List.of(AttachmentType.REPORT_EVIDENCE, AttachmentType.WORK_RESULT)));
++        Long formVersionId = ticket.getFormVersion().getId();
++        var storedFields = fields.findByFormVersionIdOrderByDisplayOrderAscIdAsc(formVersionId);
++        var storedOptions = options.findByFieldDefinitionFormVersionIdOrderByDisplayOrderAscIdAsc(formVersionId);
++        var dynamicValues = values.findByTicketIdOrderByFieldOrder(ticketId);
++        var statusHistory = history.findByTicketIdOrderByChangedAtAscIdAsc(ticketId);
++        var attachmentMetadata = attachments.findByTicketIdAndAttachmentTypeInOrderByCreatedAtAscIdAsc(ticketId,
++                List.of(AttachmentType.REPORT_EVIDENCE, AttachmentType.WORK_RESULT));
++        return mapper.detail(ticket, storedFields, storedOptions, dynamicValues, statusHistory, attachmentMetadata);
+@@ -83,2 +80,0 @@ public class TicketReadService {
+-            if (jwt == null || jwt.getSubject() == null || !jwt.getSubject().matches("[0-9]+")
+-                    || Long.parseLong(jwt.getSubject()) <= 0) throw new BadCredentialsException("Invalid identity.");
+@@ -86 +82 @@ public class TicketReadService {
+-        } catch (NumberFormatException | InvalidCredentialsException exception) {
++        } catch (InvalidCredentialsException exception) {
+```
 
 ### B3. Assign có thể phản hồi version trước flush và kiểm dữ liệu chưa ổn định
 
@@ -263,7 +495,27 @@ Các mục “nguy cơ” bên dưới là suy luận trực tiếp từ patch, 
 5. **Ảnh hưởng:** UI và backend thống nhất; không bật các action chỉ có mock; refresh dashboard sau success.
 6. **Evidence:** ticketWorkflow.js, TicketAssignmentService.close, CloseTicketRequest, hooks, tests nhiều role.
 
-{{diff|3129613|frontend/src/features/tickets/constants/ticketWorkflow.js}}
+[Git diff 3129613: frontend/src/features/tickets/constants/ticketWorkflow.js](https://github.com/TuanThanh-dev19/Nexora/commit/3129613)
+
+```diff
+diff --git a/frontend/src/features/tickets/constants/ticketWorkflow.js b/frontend/src/features/tickets/constants/ticketWorkflow.js
+index 4c31f97..e3b6411 100644
+--- a/frontend/src/features/tickets/constants/ticketWorkflow.js
++++ b/frontend/src/features/tickets/constants/ticketWorkflow.js
+@@ -106,0 +107 @@ export function availableTicketActions(ticket, user) {
++    if (action === 'close') return owner
+@@ -115,4 +116,2 @@ export function availableTicketActions(ticket, user) {
+-export function workflowRequiresReason(action, ticket, user) {
+-  return action === 'close'
+-    ? !isTicketOwner(ticket, user)
+-    : Boolean(TICKET_WORKFLOW_ACTIONS[action]?.requiresReason)
++export function workflowRequiresReason(action) {
++  return Boolean(TICKET_WORKFLOW_ACTIONS[action]?.requiresReason)
+@@ -121,2 +120 @@ export function workflowRequiresReason(action, ticket, user) {
+-export function workflowHistoryAction(action, status, ticket, user) {
+-  if (action === 'close' && !isTicketOwner(ticket, user)) return 'FORCE_CLOSE'
++export function workflowHistoryAction(action, status) {
+```
 
 ### B5. Upload client có trước, backend chưa có endpoint thật
 
@@ -274,13 +526,24 @@ Các mục “nguy cơ” bên dưới là suy luận trực tiếp từ patch, 
 5. **Ảnh hưởng:** upload thật, metadata không lộ key, Ticket version không đổi, lỗi giữ ảnh; rollback dọn batch. Giới hạn crash/cleanup vẫn còn.
 6. **Evidence:** `18a0219`, TicketAttachmentUpload* + TicketMultipartReader + TechnicianWorkPanel/useTechnicianWork + storage diff.
 
-{{diff|18a0219|backend/src/main/java/com/nexora/common/storage/LocalFileStorageService.java}}
+[Git diff 18a0219: backend/src/main/java/com/nexora/common/storage/LocalFileStorageService.java](https://github.com/TuanThanh-dev19/Nexora/commit/18a0219)
+
+```diff
+diff --git a/backend/src/main/java/com/nexora/common/storage/LocalFileStorageService.java b/backend/src/main/java/com/nexora/common/storage/LocalFileStorageService.java
+index 3427619..d656bc6 100644
+--- a/backend/src/main/java/com/nexora/common/storage/LocalFileStorageService.java
++++ b/backend/src/main/java/com/nexora/common/storage/LocalFileStorageService.java
+@@ -116 +116,2 @@ public class LocalFileStorageService implements FileStorageService {
+-                throw new InvalidFileException("File exceeds the maximum size of 5 MiB.");
++                throw new InvalidFileException(InvalidFileException.Reason.TOO_LARGE,
++                        "File exceeds the maximum size of 5 MiB.");
+```
 
 ### B6. Reassign cần giữ unique active assignment và version dù status không đổi
 
 1. **Trước:** frontend có client/control mock, chưa có API reassign thật; workflow contract từng cho REASSIGN từ IN_PROGRESS, không đúng scope thực thi mới.
 2. **Nguyên nhân/nguy cơ khi thêm:** INSERT replacement trước UPDATE end sẽ vướng unique active; chỉ đổi bảng con không đảm bảo Ticket version tăng.
-3. **Sửa:** `13e9c00` thêm service/endpoint/request strict, giới hạn ASSIGNED; flush old end trước replacement, touch Ticket, same-status history, assignmentHistory DTO/UI; V12 nới end_reason 50→1000.
+3. **Sửa:** `13e9c00` thêm service/endpoint/request strict, giới hạn ASSIGNED; flush old end trước replacement, touch Ticket, same-status history, assignmentHistory DTO/UI; V12 nới end_reason 500→1000.
 4. **Vì sao:** giữ một active assignment và expected version của aggregate; reason dài đồng bộ các lớp.
 5. **Ảnh hưởng:** rollback cả old end dù đã flush; start/reassign cạnh tranh có test; người cũ còn read nhưng không write; không hỗ trợ đổi người IN_PROGRESS.
 6. **Evidence:** `13e9c00`, TicketAssignmentService.reassign, TicketWorkflowContract, TicketAssignment, V12, request/parser và dialog/tests.

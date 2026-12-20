@@ -90,6 +90,7 @@ it('requests active categories, published form, active children and paged eligib
   server.use(
     http.get('*/api/v1/categories', ({ request }) => {
       expect(new URL(request.url).searchParams.get('active')).toBe('true')
+      expect(new URL(request.url).searchParams.get('reportable')).toBe('true')
       return HttpResponse.json([])
     }),
     http.get('*/api/v1/categories/1/published-form', () =>

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { LoginForm } from './LoginForm'
 
@@ -14,6 +14,28 @@ describe('LoginForm', () => {
   it('renders a submit button', () => {
     render(<LoginForm onSubmit={vi.fn()} />)
     expect(screen.getByRole('button', { name: 'Đăng nhập' })).toBeInTheDocument()
+  })
+
+  it('removes pasted leading whitespace from the email before validation and submission', async () => {
+    const onSubmit = vi.fn()
+    render(<LoginForm onSubmit={onSubmit} />)
+    const email = screen.getByLabelText('Email')
+
+    fireEvent.change(email, {
+      target: { value: '\u00a0\u200b\u2060 admin@demo.nexora.test' },
+    })
+    expect(email).toHaveValue('admin@demo.nexora.test')
+
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), {
+      target: { value: ' Demo@Nexora2026! ' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0][0]).toEqual({
+      email: 'admin@demo.nexora.test',
+      password: ' Demo@Nexora2026! ',
+    })
   })
 
   it('toggles password visibility when clicking toggle button', async () => {

@@ -43,6 +43,7 @@ export function CreateTicketPage({
   const submitting = useRef(false)
   const saved = useRef(false)
   const summary = useRef(null)
+  const formElement = useRef(null)
   const navigate = useNavigate()
   const client = useQueryClient()
   useEffect(() => {
@@ -73,7 +74,11 @@ export function CreateTicketPage({
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
   useEffect(() => {
-    if (message || Object.keys(errors).length) summary.current?.focus()
+    if (message) summary.current?.focus()
+    else if (Object.keys(errors).length)
+      formElement.current
+        ?.querySelector('[aria-invalid="true"], [role="alert"][tabindex="-1"]')
+        ?.focus()
   }, [message, errors])
   const categories = useQuery({
     queryKey: ['create-categories'],
@@ -178,11 +183,14 @@ export function CreateTicketPage({
     } catch (error) {
       setMessageVariant('danger')
       const status = error.response?.status
-      setErrors(error.response?.data?.fieldErrors ?? {})
+      const fieldErrors = error.response?.data?.fieldErrors ?? {}
+      setErrors(fieldErrors)
       setConflict(status === 409)
       setMessage(
         {
-          400: 'Kiểm tra lại các trường được đánh dấu.',
+          400: Object.keys(fieldErrors).length
+            ? ''
+            : 'Kiểm tra lại các trường được đánh dấu.',
           401: 'Phiên đăng nhập đã hết hạn.',
           403: 'Bạn không có quyền tạo phiếu.',
           404: 'Danh mục, biểu mẫu hoặc dữ liệu tham chiếu không tồn tại. Kiểm tra lại lựa chọn.',
@@ -201,7 +209,12 @@ export function CreateTicketPage({
   }
   const fieldError = (key) =>
     errors[key] && (
-      <div role="alert" className="text-danger small" id={`${key}-error`}>
+      <div
+        role="alert"
+        tabIndex={-1}
+        className="text-danger small"
+        id={`${key}-error`}
+      >
         {errors[key]}
       </div>
     )
@@ -220,7 +233,7 @@ export function CreateTicketPage({
           </p>
         </div>
       </div>
-      {(message || Object.keys(errors).length > 0) && (
+      {message && (
         <Alert
           variant={
             Object.keys(errors).length || conflict ? 'danger' : messageVariant
@@ -229,14 +242,7 @@ export function CreateTicketPage({
           tabIndex={-1}
           ref={summary}
         >
-          {message || 'Kiểm tra các trường bên dưới.'}
-          <ul>
-            {Object.entries(errors).map(([key, value]) => (
-              <li key={key}>
-                {key}: {String(value)}
-              </li>
-            ))}
-          </ul>
+          {message}
           {conflict && (
             <Button disabled={pending} onClick={reloadForm}>
               Tải lại biểu mẫu
@@ -244,7 +250,7 @@ export function CreateTicketPage({
           )}
         </Alert>
       )}
-      <Form onSubmit={submit} noValidate>
+      <Form ref={formElement} onSubmit={submit} noValidate>
         <fieldset disabled={pending}>
           <Card className="mb-4">
             <Card.Body>
@@ -298,10 +304,11 @@ export function CreateTicketPage({
               {form && (
                 <Alert variant="light">
                   Biểu mẫu phiên bản {form.versionNumber} ·{' '}
-                  {form.fields?.length ?? 0} trường · Tối thiểu{' '}
+                  {fieldsOf(form).length} trường · Tối thiểu{' '}
                   {form.minAttachments} ảnh
                 </Alert>
               )}
+              {fieldError('formVersionId')}
               <Form.Group className="mb-3">
                 <Form.Label htmlFor="title">Tiêu đề *</Form.Label>
                 <Form.Control
@@ -309,6 +316,7 @@ export function CreateTicketPage({
                   value={input.title}
                   onChange={(e) => change('title', e.target.value)}
                   isInvalid={!!errors.title}
+                  aria-invalid={!!errors.title}
                   aria-describedby="title-error"
                 />
                 {fieldError('title')}
@@ -322,6 +330,7 @@ export function CreateTicketPage({
                   value={input.description}
                   onChange={(e) => change('description', e.target.value)}
                   isInvalid={!!errors.description}
+                  aria-invalid={!!errors.description}
                   aria-describedby="description-error"
                 />
                 {fieldError('description')}
@@ -367,9 +376,6 @@ export function CreateTicketPage({
               <Card className="mb-4">
                 <Card.Body>
                   <h2 className="h5">3. Nội dung biểu mẫu</h2>
-                  {fieldsOf(form).length === 0 && (
-                    <p>Biểu mẫu không có trường bổ sung.</p>
-                  )}
                   {fieldsOf(form).map((field) => (
                     <DynamicTicketField
                       key={field.fieldKey}
@@ -388,17 +394,17 @@ export function CreateTicketPage({
                       disabled={pending}
                     />
                   ))}
-                </Card.Body>
-              </Card>
-              <Card className="mb-4">
-                <Card.Body>
-                  <h2 className="h5">4. Ảnh minh chứng</h2>
-                  <EvidencePicker
-                    photos={photos}
-                    onChange={setPhotos}
-                    disabled={pending}
-                    errors={errors}
-                  />
+                  {!fieldsOf(form).some(
+                    (field) => field.fieldType === 'IMAGE',
+                  ) && (
+                    <EvidencePicker
+                      photos={photos}
+                      onChange={setPhotos}
+                      disabled={pending}
+                      errors={errors}
+                      required={form.minAttachments > 0}
+                    />
+                  )}
                   {fieldError('attachments')}
                 </Card.Body>
               </Card>

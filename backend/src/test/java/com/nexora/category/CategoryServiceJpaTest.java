@@ -106,6 +106,17 @@ class CategoryServiceJpaTest {
         assertThatThrownBy(() -> service.versions(-1L)).isInstanceOf(ResourceNotFoundException.class);
     }
 
+    @Test void reportableCategoriesExcludeDraftOnlyAndArchivedForms() throws Exception {
+        assertThat(service.reportableCategories()).isEmpty();
+        FormResponse draft = savedDraft();
+        assertThat(service.reportableCategories()).isEmpty();
+        FormResponse published = service.publish(draft.id(), draft.revision(), null);
+        assertThat(service.reportableCategories()).extracting(CategoryResponse::code)
+                .containsExactly("TEST_CATEGORY");
+        service.archive(published.id(), published.revision());
+        assertThat(service.reportableCategories()).isEmpty();
+    }
+
     @Test void fieldOnlyEditsIncrementRevisionAndStaleSavesOrPublishReturnConflict() throws Exception {
         FormResponse draft = savedDraft();
         FormResponse changed = service.updateDraft(draft.id(), request(draft, List.of(field("newKey", DynamicFieldType.TEXT, 0, true, "{}", List.of()))));

@@ -23,6 +23,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Demo Admin bootstrap failed.' }
     node infrastructure/demo/seed-demo.mjs --base-url $BaseUrl
     if ($LASTEXITCODE -ne 0) { throw 'Demo seed incomplete. Fix the reported error and rerun to resume.' }
+    docker compose cp infrastructure/demo/normalize-notifications.js mongodb:/tmp/nexora-normalize-notifications.js
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot copy notification name update.' }
+    docker compose exec -T mongodb bash -c 'mongosh --quiet --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin /tmp/nexora-normalize-notifications.js'
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot update existing notification names.' }
 } finally {
     Pop-Location
 }

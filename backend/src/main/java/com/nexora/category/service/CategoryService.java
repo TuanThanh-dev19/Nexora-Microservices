@@ -44,6 +44,12 @@ public class CategoryService {
                 .stream().map(CategoryResponse::from).toList();
     }
 
+    public List<CategoryResponse> reportableCategories() {
+        return categories.findByActiveTrueOrderByNameAscIdAsc().stream()
+                .filter(c -> forms.existsByCategoryIdAndFormStatus(c.getId(), FormStatus.PUBLISHED))
+                .map(CategoryResponse::from).toList();
+    }
+
     public List<SlaResponse> slaPolicies(boolean activeOnly) {
         return (activeOnly ? slas.findByActiveTrueOrderByPolicyNameAscIdAsc() : slas.findAll(Sort.by("policyName", "id"))).stream()
                 .map(this::sla).toList();

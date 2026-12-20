@@ -2,6 +2,8 @@
 
 Đối chiếu ngày **09/11/2026**, nhánh `develop`, commit **5cd03ecf5c4cb023b18797250296b27d5dccfb60**. Repository local: `D:/FA2026/SBA301/campusfix`; remote: [TuanThanh-dev19/Nexora](https://github.com/TuanThanh-dev19/Nexora). Đây là tài liệu học phần **Code Understanding, Defense & Q&A — 4,0 điểm**, không phải bản xác nhận điểm.
 
+Trong lúc soạn, HEAD có thêm commit tài liệu `9f3149c` (standardize project report and final presentation). Đã đối chiếu backend/frontend/infrastructure/compose không thay đổi so với `5cd03ec`; bảng evidence bên dưới giữ cố định snapshot `5cd03ec` để số dòng và phạm vi có thể kiểm tra lại.
+
 ## 1. Cách đọc bằng chứng
 
 - Git ghi nhận `Phan Tuan Thanh` và `TuanThanh-dev19` cùng email `phanthanh19112005@gmail.com`. Các issue được gán cho tài khoản `TuanThanh-dev19` củng cố việc nhận diện này.

@@ -11,12 +11,12 @@ SET CONCAT_NULL_YIELDS_NULL ON;
 SET NUMERIC_ROUNDABORT OFF;
 BEGIN TRANSACTION;
 IF NOT EXISTS (SELECT 1 FROM dbo.app_users WITH (UPDLOCK, HOLDLOCK)
-               WHERE normalized_email = 'admin@demo.nexora.test')
+               WHERE normalized_email = 'admin@nexora.test')
 BEGIN
     INSERT dbo.app_users (email, password_hash, full_name, status)
-    VALUES ('admin@demo.nexora.test',
+    VALUES ('admin@nexora.test',
             '$2b$10$5IxioG8qhjD.jD9LBrvyvuWbjyEAOMzMwUnPlhVetufWbQ6DdwqYW',
-            N'Nguyễn Minh Anh · Quản trị demo', 'ACTIVE');
+            N'Nguyễn Minh Anh', 'ACTIVE');
     DECLARE @admin_id BIGINT = SCOPE_IDENTITY();
     INSERT dbo.user_roles (user_id, role_id)
     SELECT @admin_id, id FROM dbo.roles WHERE code = 'ADMIN';

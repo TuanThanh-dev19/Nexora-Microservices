@@ -13,7 +13,10 @@ public class CategoryReferenceController {
 
     /** Reference categories always exclude inactive records, including active=false requests. */
     @GetMapping("/categories")
-    public List<CategoryResponse> categories(@RequestParam(defaultValue = "true") boolean active) { return service.categories(false); }
+    public List<CategoryResponse> categories(@RequestParam(defaultValue = "true") boolean active,
+            @RequestParam(defaultValue = "false") boolean reportable) {
+        return reportable ? service.reportableCategories() : service.categories(false);
+    }
 
     @GetMapping("/categories/{categoryId}/published-form")
     public FormResponse published(@PathVariable Long categoryId) { return service.published(categoryId); }

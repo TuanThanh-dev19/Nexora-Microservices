@@ -1,0 +1,20 @@
+# Risk Assessment
+
+Likelihood and impact are relative to a five-developer, five-week university project. Owner refers to the proposed team allocation.
+
+| Risk | Likelihood / impact | Evidence and failure mode | Mitigation / decision gate | Owner |
+| --- | --- | --- | --- | --- |
+| Split catalog validation races | High / High | `TicketCreateService` locks location/asset/category in one SQL transaction; remote REST checks cannot hold that lock until Ticket commit. | Versioned Catalog snapshot, recheck before commit, constrain destructive edits, concurrency test. If exact invariant cannot be shown, keep Catalog tables with Ticket in first release. | Oanh + Thoại Thanh + Thành |
+| Role/status revocation races | Medium / High | `AuthService.getCurrentUser` rereads Identity DB; `AdminUserService` and assignment share profile locks now. | Fresh Identity check on protected commands, fail closed on outage, test simultaneous role/status change and assignment. Document bounded race; keep combined ownership if strict serializability required. | Huy + Thành |
+| Over-capacity/double assignment | Medium / High | `TechnicianEligibilityService` counts active assignments; current implementation locks Ticket then profile; filtered unique index protects one assignment per ticket. | Keep profile and assignment in Ticket SQL, preserve lock order and index; run competing-ticket and reassign tests against SQL Server. | Thành |
+| Lost/duplicate notifications | High / Medium | Current after-commit Mongo listener retries only in process; process crash may lose event. | Ticket SQL outbox, Kafka acknowledgement, Mongo unique `eventKey`, consumer retries/DLT and replay tests. | Thành + Thái |
+| Schema extraction/data loss | Medium / High | V8's SQL-to-Mongo backfill/drop sequence, V13–V15 working-tree migrations, cross-domain FKs, identity/sequence values. | Freeze reviewed effective schema; backup; owner-specific Flyway; deterministic copy order and reconciliation; short write freeze; rollback drill. | Thành |
+| File loss or unauthorized access | Medium / High | Private local storage and SQL attachment metadata are linked by storage key; Gateway may alter multipart or streaming. | Persistent mounted volume, key/hash reconciliation, one Ticket replica, authorization and content-header tests. | Thoại Thanh + Thái |
+| API drift breaks React | Medium / High | Frontend assumes `/api/v1`, Bearer, page envelopes, CSV, and direct multipart requests. Some client methods point to disabled/mock flows. | Golden contracts, explicit Gateway routes, frontend Vitest and end-to-end Postman. Do not count mock methods as live acceptance. | Thái |
+| Too many deployables for timeline | High / Medium | One backend today and no Kafka/Gateway infrastructure; five weeks. | Four business services maximum, reporting and assignment merged, no discovery/Config Server, static Compose DNS, timeboxed Catalog split with fallback. | Thành |
+| Shared library becomes distributed monolith | Medium / Medium | Current JPA entities and `common/*` are imported across packages. | Share only small DTO/error/enum contracts; each service owns entities and Flyway. Contract tests police boundaries. | All |
+| Audit scope mistaken for live feature | Medium / Low | `AfterCommitAuditEventListener` exists but no `AuditEventRequested` producer was found in application source. | Preserve old Mongo data; defer new audit topic until a concrete producer/use case is agreed. Do not claim audit parity from a listener alone. | Thái |
+
+## Explicit consistency trade-off
+
+Database-per-service removes SQL foreign keys across Identity, Ticket, and Catalog. Referential validity is checked at command time and reconciled, but a synchronous read cannot offer the same atomic snapshot as the current single SQL transaction. The team must choose whether bounded staleness for catalog/identity edits is acceptable. The roadmap keeps a first-release fallback that preserves strict ticket/catalog invariants. No distributed transaction coordinator or Saga is proposed for the core workflow because assignment, status, capacity, and history remain in one Ticket database.

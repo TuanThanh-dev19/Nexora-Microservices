@@ -33,6 +33,7 @@ export function EvidencePicker({
   disabled,
   errors = {},
   error: fieldError,
+  required = field?.required,
 }) {
   const [error, setError] = useState('')
   const fieldKey = field?.fieldKey
@@ -42,8 +43,8 @@ export function EvidencePicker({
   return (
     <div className="mb-3">
       <Form.Label htmlFor={id}>
-        {field?.label ?? 'Ảnh minh chứng chung'}
-        {field?.required ? ' *' : ''}
+        Ảnh tình trạng hiện tại thiết bị
+        {required ? ' *' : ''}
       </Form.Label>
       <Form.Control
         id={id}
