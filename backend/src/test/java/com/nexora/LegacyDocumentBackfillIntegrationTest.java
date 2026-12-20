@@ -30,6 +30,8 @@ import com.nexora.ticket.repository.TicketCommentRepository;
 
 @SpringBootTest(properties = {
         "spring.flyway.target=7",
+        // This test intentionally starts before V9 adds the current JPA model's lock_version column.
+        "spring.jpa.hibernate.ddl-auto=none",
         "spring.data.mongodb.auto-index-creation=true",
         "app.mongodb.backfill.enabled=true"
 })

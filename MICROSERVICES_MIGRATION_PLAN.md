@@ -1,0 +1,135 @@
+# Kế hoạch chuyển Nexora sang Microservices
+
+> Trạng thái: **đã được chủ dự án xác nhận ngày 20/12/2026**. Giai đoạn 1–3 đã qua gate. Identity và Catalog đã chạy riêng, kiểm tra dữ liệu/contract cơ bản đạt; cutover route đợi Ticket Operations để giữ việc tạo technician profile và các ghi liên service nhất quán. Đang thực hiện giai đoạn 6. Các rủi ro giao dịch liên service ở mục 8 được chấp nhận để triển khai theo phương án đề xuất.
+
+## 1. Căn cứ khảo sát và baseline
+
+- Working tree sạch trước khi khảo sát. Ứng dụng hiện tại là **một** Spring Boot 3.5.16 / Java 21 trong `backend/`, React 19 / Vite trong `frontend/`; SQL Server 2022 và MongoDB 8 chạy bằng `compose.yaml`. Chưa có Dockerfile, Kafka, gateway hoặc outbox. `compose.yaml` mới chạy database, backend và frontend chạy ngoài Docker. Xem `backend/pom.xml`, `backend/src/main/resources/application.yml`, `frontend/package.json`, `frontend/vite.config.js`.
+- Module nguồn: `auth` + `user` (tài khoản, role, kỹ thuật viên); `location` + `asset` (campus, thiết bị); `category` + `sla` (biểu mẫu động, ưu tiên, SLA); `ticket` (phiếu, phân công, work log, tệp); `dashboard` + `report` (truy vấn ticket); `notification` + `audit` (MongoDB); `common` + `config` (bảo mật, lỗi, phân trang, file storage). Các controller trả DTO, không trả JPA entity trực tiếp.
+- Flyway V1–V15 trong `backend/src/main/resources/db/migration/`: V1 user/role; V2 location/equipment/asset; V3 category/form; V4 ticket và bảng phụ; V5 seed hỗn hợp; V6 profile/skill/SLA, hỗ trợ ERD và FK xuyên module; V7 seed skill/SLA; V8 xóa bảng document SQL **chỉ sau khi** backfill Mongo được xác nhận; V9–V15 sửa form, sequence, ticket, dữ liệu. `infrastructure/sqlserver/nexora_full_schema.sql` là bản schema tổng hợp, cần đối chiếu với Flyway thay vì coi là migration mới. `LegacyDocumentBackfillRunner` chỉ dùng cho dữ liệu trước V8.
+- Bảo mật: BCrypt; `POST /api/v1/auth/login` cấp JWT HS256 8 giờ (`sub` là user ID, `roles` là danh sách role); `/auth/me` đọc lại user + role + trạng thái ACTIVE từ SQL. `SecurityConfig` xác thực JWT và `@PreAuthorize`/service kiểm tra role; `GlobalExceptionHandler` dùng RFC 7807 ProblemDetail với các `type`, `fieldErrors`, mã 400/401/403/404/409/413/415/422. Chỉ login, public health, actuator health, Swagger và OPTIONS được mở.
+- Frontend dùng một Axios `baseURL=/api/v1`, Bearer token từ `sessionStorage`, xóa session khi 401; Vite proxy `/api` sang `localhost:8080`. Có 13 file API client theo feature. Giữ gateway ở cổng 8080 và cùng prefix để không sửa luồng frontend. `frontend/src/shared/config/demoScope.js` đánh dấu reject/cancel/unassign/reopen/forceClose/comments/feedback chưa bật; không coi các bảng hoặc service nội bộ liên quan là API đã triển khai.
+- Phạm vi kiểm thử hiện có: `backend/src/test` có test unit, MVC, H2, Testcontainers SQL Server/MongoDB; `tests/postman` có bộ regression ticket; `.github/workflows/ci.yml` chạy backend verify với `RUN_SQLSERVER_IT=true` và frontend lint/test/build. Baseline khảo sát ban đầu: `backend/.\mvnw.cmd verify -q` **pass** (1133 lượt test, 0 lỗi, 0 fail, 155 skipped); `npm run lint`, `npm run test -- --maxWorkers=2` (**81 file/653 test pass**) và `npm run build` pass; `docker compose --env-file .env.example config --quiet` pass. Sau khi Docker daemon hoạt động, môi trường baseline Compose riêng (`nexora-baseline`) đã chạy SQL Server/MongoDB healthy, monolith healthy, OpenAPI đã lưu ở `tests/contracts/openapi-monolith.json` (55 path, 63 operation), Postman CLI chạy **59 request/114 assertion, 0 fail**. Test backfill với SQL/Mongo thật pass sau khi vô hiệu hóa kiểm tra JPA schema V15 trong test cố ý dừng Flyway ở V7. Lượt `verify` opt-in toàn bộ bị dừng vì Testcontainers giữ nhiều SQL container cùng lúc gần giới hạn RAM; các test tích hợp cốt lõi đang được chạy theo nhóm nhỏ. Cổng host local SQL/Mongo phải đổi sang 14333/27018 vì cổng 1433/27017 đã có service cài sẵn trên máy; cổng trong container không đổi.
+
+### Quan hệ nghiệp vụ đang phụ thuộc một database
+
+| Luồng | Mã hiện tại và transaction | Ràng buộc phải giữ |
+| --- | --- | --- |
+| Tạo ticket | `TicketCreateService`, `TicketSubmissionValidator`: trong một `@Transactional`, khóa category/form/location/asset, kiểm tra policy và biểu mẫu, lưu ticket, dynamic values, attachment metadata; file local được dọn khi SQL rollback. | Form đang publish, location/asset hợp lệ, số ticket duy nhất, trường động và file hợp lệ, rollback nhất quán trong Ticket DB. |
+| Phân công/điều chuyển | `TicketAssignmentService` + `TechnicianEligibilityService`: khóa ticket rồi technician profile, kiểm tra ACTIVE/role, availability, skill, service area, số assignment đang hoạt động; chỉ một assignment active/ticket và dùng `@Version`. | Profile, skill, service area và capacity phải ở **cùng Ticket Operations DB** với assignment; giữ thứ tự khóa, filtered unique index, version và mã lỗi. |
+| Tiến độ | review → assign/reassign → start → work log → resolve → close trong `TicketWorkflowContract`/`TicketAssignmentService`; resolve cần work log, kết thúc assignment và giải phóng capacity trong một transaction. | Ticket, Assignment, Work Log, status history và capacity cùng service; giữ quyền requester/technician/manager/admin và visibility 404. |
+| Đọc/báo cáo | `TicketReadService`, `TicketResponseMapper`, `TicketDashboardSummaryQuery`, `TicketReportService` join `Ticket` với `AppUser`, `Category`, `Location`, `Asset`; báo cáo CSV có giới hạn 10.000 dòng và múi giờ Asia/Bangkok. | Dữ liệu ticket thống kê cục bộ; tên user/catalog trong response phải tương thích DTO và các bộ lọc/pagination hiện tại. |
+| Notification/audit | `TicketNotificationEventListener` và `AfterCommitAuditEventListener` ghi Mongo **sau commit**; notification retry 3 lần và unique `eventKey`. Không thấy nơi phát `AuditEventRequested` trong `src/main/java`. | Listener hiện tại có thể mất sự kiện sau khi SQL commit; cần outbox bền vững. Không tuyên bố audit của mọi mutation đã hoạt động khi source chưa chứng minh. |
+
+## 2. Đích kiến trúc và quyền sở hữu
+
+```mermaid
+flowchart LR
+    F[React SPA] --> G[API Gateway :8080]
+    G --> I[Identity Service]
+    G --> C[Campus Catalog Service]
+    G --> T[Ticket Operations Service]
+    G --> N[Notification Service]
+    T -->|REST: user hiện hành| I
+    T -->|REST: location/asset| C
+    C -->|REST: user hiện hành| I
+    N -->|REST: user hiện hành khi đọc| I
+    T -->|outbox -> Kafka| K[(Kafka)]
+    I -->|outbox -> Kafka nếu có audit| K
+    C -->|outbox -> Kafka nếu có audit| K
+    K --> N
+    I --> DI[(SQL: nexora_identity)]
+    C --> DC[(SQL: nexora_catalog)]
+    T --> DT[(SQL: nexora_ticket)]
+    T --> MT[(Mongo: nexora_ticket)]
+    N --> MN[(Mongo: nexora_notification)]
+```
+
+Mỗi thư mục `services/{api-gateway,identity-service,campus-catalog-service,ticket-operations-service,notification-service}` sẽ có `pom.xml`, `src/`, `application.yml`, Dockerfile và test riêng; build/run độc lập bằng Maven wrapper/JDK 21. Tạo service cùng lúc với phần nghiệp vụ thật ở giai đoạn tương ứng, tránh skeleton giả. Có thể thêm parent BOM chỉ để quản lý phiên bản, nhưng **không** buộc build tổng mới chạy được service riêng. Giữ `backend/` làm mốc so sánh và phương án rollback cho tới khi cutover qua test. Không tạo JPA entity hoặc repository chia sẻ; chỉ chia sẻ contract thuần (nếu thật cần) qua OpenAPI/schema versioned, hoặc sao chép DTO nhỏ có test contract. Không thêm Eureka/Config Server.
+
+| Service | Sở hữu dữ liệu | API công khai qua gateway | Dependency đồng bộ |
+| --- | --- | --- | --- |
+| API Gateway | Không có DB | Giữ nguyên mọi `/api/v1/**`, `/api/v1/public/health`; route, CORS, xác thực chữ ký JWT, xử lý 401/403/503 nhất quán, giới hạn upload hiện tại. Không chứa nghiệp vụ. | Identity/Catalog/Ticket/Notification qua Docker DNS. |
+| Identity | `app_users`, `roles`, `user_roles`, password hash; bootstrap admin. | `/auth/login`, `/auth/me`, `/admin/users/**`. | Không đọc DB service khác. Cấp API nội bộ tra cứu user, trạng thái, role, tên theo ID/batch. |
+| Campus Catalog | `locations`, `equipment_types`, `assets`, `asset_status_history`. `changed_by`, `ticket_id` trong history là ID tham chiếu ngoài DB. | `/locations/**`, `/admin/locations/**`, `/equipment-types`, `/admin/equipment-types/**`, `/assets/**`. | Identity cho actor; API nội bộ xác thực location/asset và tra cứu batch cho Ticket. |
+| Ticket Operations | `incident_categories`, `category_form_versions`, `field_definitions`, `field_options`, `sla_policies`, `skills`, `technician_profiles`, `technician_skills`, `technician_service_areas`, `tickets`, `ticket_field_values`, `ticket_assignments`, `ticket_status_history`, `work_logs`, `ticket_attachments`, `ticket_feedback`, `ticket_accuracy_reviews`, `violation_cases`, `violation_appeals`, `ticket_number_sequence`, outbox; Mongo `ticket_comments`; volume file attachment. Các bảng feedback/violation và comments chưa có API public đang bật nhưng dữ liệu phải được bảo toàn. | `/categories/**`, `/admin/categories/**`, `/admin/form-versions/**`, `/admin/skills`, `/skills`, `/sla-policies`, `/technicians/**` (profile/skill/area/list), `/technicians/me/assigned-tickets`, `/tickets/**`, `/dashboard/summary`, `/reports/tickets/**`. | Identity cho actor/user và role hiện hành; Catalog cho location/asset. |
+| Notification | Mongo `notifications`, `audit_events`; consumer dedupe/inbox nếu cần. | `/notifications/**` (list/unread-count/mark-read). Chưa có public audit endpoint nên không tạo mới. | Identity để kiểm tra user hiện hành trên API; Kafka để nhận sự kiện. Ticket ID trong document chỉ là ID tham chiếu. |
+
+`technician_profiles` hiện nằm dưới package `user` nhưng `max_active_tickets`, availability, skills, service areas và assignment dùng chung transaction. Vì vậy chuyển **dữ liệu profile vận hành** sang Ticket Operations; Identity chỉ giữ user/role. `skills` cũng phải ở Ticket Operations vì form mặc định, điều kiện phân công và profile cùng dùng skill ID. `sla_policies` và category ở Ticket Operations để giữ publish form/tạo ticket nhất quán. Prefix `/technicians` không quyết định chủ dữ liệu; gateway route chính xác `/technicians/me/assigned-tickets` cùng các endpoint profile về Ticket Operations.
+
+## 3. Hợp đồng API và giao tiếp
+
+### Public contract phải giữ
+
+Giữ HTTP method, path, status, query, JSON shape, `Location` header, CSV, multipart part `ticket`, `files`, `version`, `ProblemDetail.type`/`fieldErrors` theo controller/DTO và `tests/postman`. Bảng sau là **nhóm route**, endpoint chi tiết lấy trực tiếp từ controller hiện tại và được khóa bằng contract test trước khi tách.
+
+| Gateway route | Chủ sở hữu | Điểm cần regression |
+| --- | --- | --- |
+| `/api/v1/auth/**`, `/api/v1/admin/users/**` | Identity | Login, `/me` đọc vai trò ACTIVE mới nhất, khóa user, quyền ADMIN. |
+| `/api/v1/locations/**`, `/api/v1/admin/locations/**`, `/api/v1/equipment-types`, `/api/v1/admin/equipment-types/**`, `/api/v1/assets/**` | Catalog | Hierarchy, eligible-assets, status history, version conflict. |
+| `/api/v1/categories/**`, `/api/v1/admin/categories/**`, `/api/v1/admin/form-versions/**`, `/api/v1/admin/skills`, `/api/v1/skills`, `/api/v1/sla-policies` | Ticket | Published form, draft/publish/archive, skill và SLA. |
+| `/api/v1/technicians/**`, `/api/v1/tickets/**`, `/api/v1/dashboard/summary`, `/api/v1/reports/tickets/**` | Ticket | Scope theo role, capacity, workflow, file upload/download, pagination và CSV. |
+| `/api/v1/notifications/**` | Notification | Chỉ owner được đọc/mark-read, mark-read idempotent. |
+
+- Gateway xác thực HS256 + expiry cho protected routes, loại bỏ header định danh do client tự gửi, chuyển Bearer token cho backend; backend xác thực lại chữ ký. Để giữ hành vi `/auth/me` và thay đổi role/status có hiệu lực ngay, backend **phải** gọi Identity API nội bộ để lấy trạng thái ACTIVE và role hiện hành trước khi quyết định quyền/visibility; không dùng `roles` trong JWT như nguồn quyền cuối cùng. Identity tự kiểm tra DB. Lỗi Identity/timeout: fail closed với 503 ProblemDetail, không biến thành 401 và không trả dữ liệu khi chưa xác thực được trạng thái. Route public không gọi Identity. CORS tập trung tại gateway, chỉ expose gateway ra host; các service không tin header client.
+- Internal REST versioned, chỉ trên network nội bộ và có service credential từ environment/secret: `Identity GET /internal/v1/users/{id}` và `POST /internal/v1/users/resolve-batch` (ID, ACTIVE, role, display name, version); `Catalog POST /internal/v1/references/validate-ticket` (locationId, assetId, active/status, version, location của asset) và `POST /internal/v1/references/resolve-batch` (ID/code/name, location ancestry). Ticket tự kiểm tra asset policy vì category thuộc Ticket Operations. Đây là API **đề xuất**, không phải endpoint đang có. Chốt payload bằng consumer-driven contract test trước khi dùng. Cấu hình timeout hữu hạn, retry giới hạn chỉ cho GET/validation idempotent, backoff; không retry `POST /tickets`, assign hoặc upload mù vì hiện tại không có idempotency key. Trả 503 khi dependency không đáp ứng; map 404/422/409 nghiệp vụ về đúng contract hiện tại.
+- Gateway không ghi DB hoặc gọi SQL/Mongo của service. `SqlReferenceValidator` hiện query `dbo.app_users`/`dbo.tickets` trực tiếp: thay bằng kiểm tra REST đúng service sở hữu hoặc kiểm tra ID trong consumer event đã được producer xác thực. Batch lookup cho list/report để tránh N+1; field `locationId`/`userId` là ID vô hướng, không phải JPA relation xuyên DB.
+- Mọi frontend client tiếp tục gọi `/api/v1` tại port 8080. Đối chiếu riêng path `/technicians/me` với `/technicians/me/assigned-tickets`, `/locations/{id}/eligible-assets`, endpoint upload và các response `PageResponse`, `TicketDetailResponse`, `TechnicianProfileResponse` vì hiện có join nhiều module.
+
+### Kafka và tính bền vững
+
+- Ticket ghi outbox row cùng transaction khi assign/resolve thành công; event lấy từ `TicketAssignedNotificationEvent` và `TicketResolvedNotificationEvent` hiện có. Outbox có `event_id`, `event_type`, `aggregate_id`, `payload_version`, payload, `created_at`, trạng thái/lần thử. Publisher nền gửi Kafka **sau commit**, đánh dấu đã phát; crash giữa publish và mark có thể phát trùng, nên consumer Notification lưu idempotently với unique `eventKey`/`event_id`. Khóa partition theo ticket ID để giữ thứ tự của cùng ticket. Không thay business response bằng Kafka acknowledgement.
+- Audit: bảo tồn schema Mongo `audit_events` và listener hiện có; khảo sát không thấy producer `AuditEventRequested`, nên kiểm kê các mutation cần audit và chốt phạm vi **trước** khi thêm producer. Nếu mutation đang phát audit ở nhánh khác, mỗi SQL service sở hữu outbox riêng; Notification consume event audit versioned và upsert theo `event_id`. Không ghi audit trực tiếp sang DB Notification từ service khác.
+- Publisher retry với backoff, trạng thái lỗi và cảnh báo khi backlog; consumer retry có giới hạn rồi dead-letter topic, không bỏ lỗi bằng log đơn thuần. Test crash sau DB commit, Kafka outage, duplicate, replay, out-of-order cùng key. Chỉ xóa listener Mongo trực tiếp sau khi outbox/consumer đạt parity.
+
+## 4. Database per Service và di chuyển dữ liệu
+
+Một SQL Server instance được phép dùng, nhưng tạo `nexora_identity`, `nexora_catalog`, `nexora_ticket` và login riêng chỉ có quyền trên database của mình; không dùng `sa` cho runtime. Mongo cùng instance với database/user riêng `nexora_ticket` (comments) và `nexora_notification` (notifications + audit). Không có credential dùng chung giữa các app. Gateway không có DB. Flyway history riêng trên từng SQL DB; tạo migration **mới theo service** từ trạng thái cuối V15, giữ nguyên file V1–V15 của monolith vì checksum và lịch sử triển khai. Không chạy nguyên V5/V6/V8/V14 vào DB con vì chúng trộn nhiều domain, FK xuyên service và backfill phá dữ liệu.
+
+1. Sao lưu SQL (bao gồm `flyway_schema_history`, sequence, identity seed), Mongo collections/index, volume attachment; xác minh version Flyway thực tế (V15 nếu đã áp dụng toàn bộ migration) và ghi checksum/bản ghi của từng bảng. Với database còn trước V8, chạy quy trình backfill đã có qua Flyway target 7 rồi xác minh V8 **trước** khi chia; không mặc nhiên xóa bảng legacy. Lập manifest ID và file `storage_key` cho attachment.
+2. Tạo schema đích theo chủ sở hữu ở mục 2, giữ PK/ID hiện có (`IDENTITY_INSERT` khi import), unique/index/check/FK **nội bộ**; chuyển FK ngoài DB (reporter/actor/location/asset, profile user, service area location, asset history ticket) thành ID vô hướng. Giữ các bảng hỗ trợ chưa có API để không mất dữ liệu. Sequence ticket mới phải bắt đầu lớn hơn số đã dùng; SQL identity seeds cũng vậy.
+3. Copy theo thứ tự Identity → Catalog → Ticket SQL → Mongo documents → file attachment; với ticket trước hết category/form/skill/SLA/profile, sau đó tickets/children. `ticket_comments` sang Mongo Ticket; `notifications` và `audit_events` sang Mongo Notification bằng upsert giữ `_id`, `legacySqlId`, timestamp, `eventKey`, `readAt`. Tạo unique/index tương đương. Không đọc Mongo database của service khác trong runtime.
+4. Đối soát theo bảng: count + checksum/keyset, mọi FK nội bộ, mọi ID ngoài DB bằng batch API/manifest, số ticket, status/version/history/assignment/work log, capacity, SLA, Mongo read/unread, attachment hash và quyền truy cập file. Chạy seed/demo script trên hệ mới qua gateway để xác nhận hợp đồng. Không dùng `nexora_full_schema.sql` đè lên dữ liệu production.
+5. Cutover có cửa sổ đóng ghi: dừng writes monolith, lấy incremental delta và đối soát lại, chuyển gateway sang services mới, chạy smoke + Postman + frontend; giữ backup và monolith read-only. Nếu fail, dừng writes hệ mới, khôi phục route và dữ liệu theo backup/delta đã ghi. Không ghi song song vào hai hệ khi chưa có cơ chế reconciliation chứng minh được. Chỉ xóa DB/code cũ ở một thay đổi riêng sau khi hệ mới chạy ổn và được duyệt.
+
+## 5. Trình tự thực hiện và cổng nghiệm thu từng giai đoạn
+
+Mỗi giai đoạn phải có `mvn verify` của service mới/chịu ảnh hưởng, chạy service và smoke HTTP/DB thực tương ứng, contract test qua gateway nếu route đã mở; không chuyển giai đoạn khi gate fail. `npm run lint`, `npm run test`, `npm run build` chạy khi contract/frontend chịu ảnh hưởng. CI phải bật test SQL Server, MongoDB và Kafka bằng Testcontainers ở các giai đoạn tương ứng; test skipped không tính là pass cho cổng tích hợp.
+
+| Giai đoạn | Công việc và sản phẩm kiểm tra | Gate trước bước sau |
+| --- | --- | --- |
+| **1. Phân tích hiện tại** | Tài liệu này: inventory source, luồng, DB, bảo mật, frontend, baseline. | Baseline đã kiểm tra như mục 1; Docker integration còn chờ daemon. |
+| **2. Thiết kế/contract** | Snapshot OpenAPI + DTO/ProblemDetail và Postman từ monolith; chốt owner, internal REST/event schema, ma trận quyền, migration/cutover checklist. DDL chi tiết được cụ thể hóa và test khi tạo DB ở giai đoạn 4–7. | Monolith chạy với SQL/Mongo thật; OpenAPI 55 path/63 operation, Postman 59 request/114 assertion không lỗi; backfill, Mongo, SQL migration, ticket workflow integration test 79/79 pass. Đã đạt. |
+| **3. Project + Gateway** | Tạo gateway độc lập và quy ước thư mục/service; các app nghiệp vụ được tạo cùng mã thật ở giai đoạn 4–7. Gateway route monolith trước, CORS/JWT/health; giữ port 8080. | Gateway `mvn verify` pass, chạy port 8080 với monolith port 8081; health/login/protected/OPTIONS và Postman multipart/workflow 59 request/114 assertion, 0 fail. Đã đạt. |
+| **4. Identity** | Auth, user/role, bootstrap, SQL riêng, snapshot dữ liệu và internal resolve API đã triển khai. Route auth/user mở cùng Ticket ở cutover để tạo/khóa technician profile đúng contract. | `mvn verify`, SQL Flyway, 6 user/6 role assignment đối chiếu; login, `/me`, list user và OpenAPI paths khớp monolith; role/status đổi có hiệu lực ngay. Gate route qua gateway còn chờ giai đoạn 6. |
+| **5. Campus Catalog** | Location/equipment/asset/history, SQL riêng, snapshot dữ liệu và internal validation/batch API đã triển khai; user FK thay bằng ID. Route mở cùng Ticket ở cutover. | `mvn verify`, SQL Flyway, 5 location/2 type/2 asset/0 history đối chiếu; 5 endpoint đọc khớp JSON, write/history/actor và role/status freshness pass. Gate route qua gateway còn chờ giai đoạn 6. |
+| **6. Ticket Operations** | Category/form/SLA/skill và technician profile/skill/service area đã chạy trong `ticket-service` với SQL riêng; dữ liệu đã đối chiếu. Profile chứa user ID, service area chứa location ID; đọc Identity/Catalog qua internal REST. Tiếp tục ticket/assignment/work log/dashboard/report/comments/attachments. | 7 endpoint tham chiếu và 3 endpoint `/technicians` khớp JSON monolith; user TECHNICIAN mới được tạo profile theo yêu cầu và cập nhật capacity/skill/area thành công; `mvn verify` pass, Ticket SQL login không mở được Identity/Catalog DB. Gate đầy đủ còn chờ test đồng thời assign/reassign/resolve/capacity, form publish vs create, visibility, file rollback, report CSV, SQL/Mongo thật và contract/frontend smoke. |
+| **7. Notification + Kafka** | Di chuyển Mongo notification/audit; ticket outbox/publisher; Kafka consumer/idempotency/retry/DLQ; chuyển route notification. | Kiểm tra DB commit/rollback, outage/replay/duplicate, mark-read; message chỉ phát sau commit, không mất sau restart. |
+| **8. Giao tiếp service** | Hoàn tất internal auth, timeout/retry, mapping lỗi, batch read; chặn public `/internal/**`, kiểm tra dependency failure. | Contract producer/consumer, 401/403/404/409/422/503; không cross DB query/JPA entity; không N+1 nghiêm trọng. |
+| **9. Docker Compose** | Dockerfile từng app + frontend, SQL init 3 DB/logins, Mongo users/DB, Kafka, volumes file, network nội bộ, healthcheck/dependency, env-only secrets. | Từ môi trường sạch `docker compose up --build -d` khởi động đầy đủ; gateway/frontend healthy; restart từng service giữ dữ liệu, không port DB/service lộ ngoài ngoài cấu hình local cần thiết. |
+| **10. E2E, cutover, tài liệu** | Đối soát dữ liệu, Postman regression, frontend flow reporter→manager→technician→requester, CI tích hợp, README/ERD/runbook/rollback. | Tất cả service build/run/test độc lập, không skipped test bắt buộc, API parity, dữ liệu đủ, backup/restore đã thử; chỉ lúc đó mới báo hoàn tất. |
+
+## 6. Tiêu chí nghiệm thu tổng thể
+
+- Build và chạy từng service riêng bằng Java 21, deploy cùng frontend + SQL/Mongo/Kafka qua một lệnh Compose; health/readiness đúng dependency; không secret hardcode trong code/compose mặc định runtime.
+- Mọi public API `/api/v1` đang hoạt động giữ method, shape, status, header, pagination, validation, quyền và lỗi; các API bị khóa theo `demoScope` không tự bật. Frontend không cần đổi endpoint hay cơ chế token.
+- DB/user riêng; kiểm tra quyền DB chứng minh app A không `SELECT`/`UPDATE` DB B; không có import JPA entity/repository của service khác hay cross DB SQL trong runtime.
+- Ticket/assignment/work log/capacity cùng transaction: các test cạnh tranh không vượt capacity, chỉ một active assignment, `@Version` và rollback đúng; external reference được xác thực qua REST. Notification/audit được phát qua outbox sau commit và consumer idempotent.
+- Đối soát row/document/file/sequence/ID/metadata và restore backup thành công; test outage và retry không sinh ticket hoặc notification trùng; Postman + browser frontend flow pass.
+
+## 7. Rủi ro và cách giảm
+
+| Rủi ro đã thấy trong source | Ảnh hưởng / quyết định đề xuất |
+| --- | --- |
+| Tách `Ticket` khỏi `Location`/`Asset`/`AppUser` làm mất khóa SQL/FK xuyên DB. | REST validation + revision check + ID vô hướng, đóng ghi khi cutover. **Không thể bảo đảm cùng mức atomicity** nếu Catalog đổi asset/location đúng lúc Ticket tạo phiếu; phải ghi nhận giới hạn này trong acceptance hoặc xem lại ranh giới service. Không che bằng retry vô hạn hoặc distributed transaction. |
+| `technician_profiles` và `technician_service_areas` đang FK sang `app_users`/`locations`; capacity count nằm ở assignments. | Đưa profile/skill/area vào Ticket DB, user/location chỉ là ID; khóa profile và assignment trong Ticket transaction. Identity/Catalog được hỏi tức thời cho role/active/location; thay đổi song song ở service khác vẫn có race và cần test/giới hạn tương ứng. |
+| Response ticket và report đang join tên user/catalog hiện hành. | Dùng batch REST resolution; giữ shape và thứ tự, không trả snapshot stale như thể dữ liệu mới. Với dependency outage trả 503; test hiệu năng và pagination. |
+| JWT roles có thể cũ sau khi admin khóa/đổi role, trong khi code hiện tại gọi `AuthService.getCurrentUser`. | Không phân quyền chỉ từ claim; mỗi request protected cần Identity ACTIVE/role hiện hành. Kiểm tra role change/disable tức thời và failure mode fail closed. |
+| After-commit Mongo listener có thể mất event; audit producer hiện không tìm thấy. | Durable SQL outbox + Kafka + dedupe; phân biệt năng lực audit đã có và phạm vi producer cần chốt ở giai đoạn 2. |
+| V5/V6/V14 trộn domain, V8 có điều kiện xóa, bản schema tổng hợp không phải migration độc lập. | DDL service mới từ trạng thái cuối, bảo toàn Flyway cũ; backfill trước V8 và đối soát trước khi xóa/route cutover. |
+| File attachment là local path, còn Docker scale/restart sẽ đổi filesystem. | Ticket Service sở hữu một persistent volume duy nhất; kiểm tra `storage_key`, quyền và hash; chưa chạy nhiều replica ghi file cho tới khi chuyển storage theo kế hoạch riêng. |
+| Docker daemon hiện không sẵn; test DB thật đang skipped. | Bật daemon và chạy toàn bộ integration/contract/E2E trước khi xác nhận giai đoạn 2 hoặc triển khai. Không dùng baseline unit/H2 để kết luận migration đã an toàn. |
+
+## 8. Điểm cần xác nhận trước khi sửa source
+
+Xác nhận ranh giới sở hữu tại mục 2, đặc biệt **Technician Profile/Skill/Service Area/Capacity thuộc Ticket Operations** và Ticket comments thuộc Mongo DB của Ticket. Đồng thời xác nhận mức chấp nhận đối với race giữa Ticket và Catalog/Identity ở mục 7: database per service không thể giữ khóa/FK xuyên DB như monolith. Nếu yêu cầu tuyệt đối cùng mức nhất quán lúc Catalog sửa tài sản/địa điểm đồng thời với tạo ticket, cần điều chỉnh ranh giới service hoặc thêm giao thức reservation/coordination và kiểm thử riêng trước khi bước 3 bắt đầu.

@@ -1,0 +1,53 @@
+spring:
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../../.env[.properties]
+  application:
+    name: ticket-service
+  datasource:
+    url: ${TICKET_DB_URL}
+    username: ${TICKET_DB_USERNAME}
+    password: ${TICKET_DB_PASSWORD}
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        use_nationalized_character_data: true
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    clean-disabled: true
+    validate-on-migrate: true
+
+server:
+  port: ${SERVER_PORT:8085}
+  error:
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+app:
+  catalog:
+    url: ${CATALOG_INTERNAL_URL:http://localhost:8084}
+  identity:
+    url: ${IDENTITY_SERVICE_URL:http://localhost:8083}
+  internal:
+    service-key: ${INTERNAL_SERVICE_KEY}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  security:
+    jwt-secret: ${JWT_SECRET}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
