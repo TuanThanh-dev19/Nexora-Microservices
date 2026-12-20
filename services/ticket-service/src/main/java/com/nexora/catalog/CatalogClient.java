@@ -8,6 +8,9 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+
+import com.nexora.common.exception.ResourceNotFoundException;
 
 @Component
 public class CatalogClient {
@@ -30,19 +33,62 @@ public class CatalogClient {
                 all.addAll(locations(ids.subList(from, Math.min(from + 200, ids.size()))));
             return all;
         }
+        return resolveBatch(ids, List.of()).locations();
+    }
+
+    public List<AssetReference> assets(List<Long> ids) {
+        if (ids.isEmpty()) return List.of();
+        if (ids.size() > 200) {
+            java.util.ArrayList<AssetReference> all = new java.util.ArrayList<>();
+            for (int from = 0; from < ids.size(); from += 200)
+                all.addAll(assets(ids.subList(from, Math.min(from + 200, ids.size()))));
+            return all;
+        }
+        return resolveBatch(List.of(), ids).assets();
+    }
+
+    public TicketReferences validateTicket(Long locationId, Long assetId) {
         try {
-            ReferenceBatch result = client.post().uri("/internal/v1/references/resolve-batch")
-                    .body(new BatchRequest(ids, List.of())).retrieve().body(ReferenceBatch.class);
-            return result == null ? List.of() : result.locations();
+            TicketReferences result = client.post().uri("/internal/v1/references/validate-ticket")
+                    .body(new TicketReferenceRequest(locationId, assetId)).retrieve()
+                    .body(TicketReferences.class);
+            if (result == null || result.location() == null) throw new CatalogUnavailableException();
+            return result;
+        } catch (RestClientResponseException exception) {
+            if (exception.getStatusCode().value() == 404) {
+                if (assetId == null || locations(List.of(locationId)).isEmpty())
+                    throw new ResourceNotFoundException("Location not found.");
+                throw new ResourceNotFoundException("Asset not found.");
+            }
+            throw new CatalogUnavailableException();
         } catch (RestClientException exception) {
             throw new CatalogUnavailableException();
         }
     }
 
+    public ReferenceBatch resolveBatch(List<Long> locationIds, List<Long> assetIds) {
+        if (locationIds.size() > 200 || assetIds.size() > 200)
+            throw new IllegalArgumentException("Catalog batch limit is 200 per reference type.");
+        if (locationIds.isEmpty() && assetIds.isEmpty()) return new ReferenceBatch(List.of(), List.of());
+        try {
+            ReferenceBatch result = client.post().uri("/internal/v1/references/resolve-batch")
+                    .body(new BatchRequest(locationIds, assetIds)).retrieve().body(ReferenceBatch.class);
+            if (result == null || result.locations() == null || result.assets() == null)
+                throw new CatalogUnavailableException();
+            return result;
+        } catch (RestClientException exception) {
+            throw new CatalogUnavailableException();
+        }
+    }
+
+    public record TicketReferenceRequest(Long locationId, Long assetId) {}
     public record BatchRequest(List<Long> locationIds, List<Long> assetIds) {}
-    public record ReferenceBatch(List<LocationReference> locations, List<Object> assets) {}
+    public record ReferenceBatch(List<LocationReference> locations, List<AssetReference> assets) {}
+    public record TicketReferences(LocationReference location, AssetReference asset) {}
     public record LocationReference(Long id, String code, String name, String type,
             Long parentId, boolean active) {}
+    public record AssetReference(Long id, String assetCode, String status,
+            Long locationId, Long equipmentTypeId, Long version) {}
 
     public static class CatalogUnavailableException extends RuntimeException {
         public CatalogUnavailableException() { super("Catalog service is temporarily unavailable."); }

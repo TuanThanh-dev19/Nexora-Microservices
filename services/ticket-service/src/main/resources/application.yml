@@ -10,6 +10,10 @@ spring:
     username: ${TICKET_DB_USERNAME}
     password: ${TICKET_DB_PASSWORD}
     driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 30MB
   jpa:
     open-in-view: false
     hibernate:
@@ -37,6 +41,8 @@ management:
         include: health,info
 
 app:
+  file-storage:
+    root: ${FILE_STORAGE_ROOT:../../.data/uploads}
   catalog:
     url: ${CATALOG_INTERNAL_URL:http://localhost:8084}
   identity:
