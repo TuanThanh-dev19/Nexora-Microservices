@@ -20,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 
 public class CurrentIdentityFilter extends OncePerRequestFilter {
+    public static final String CURRENT_USER = "com.nexora.identity.currentUser";
 
     private final IdentityClient identity;
     private final ObjectMapper mapper;
@@ -39,7 +40,7 @@ public class CurrentIdentityFilter extends OncePerRequestFilter {
         try {
             long id = Long.parseLong(jwt.getToken().getSubject());
             IdentityClient.UserIdentity user = id > 0 ? identity.get(id) : null;
-            if (user == null || !"ACTIVE".equals(user.status())) {
+            if (user == null || !Long.valueOf(id).equals(user.id()) || !"ACTIVE".equals(user.status())) {
                 problem(request, response, HttpStatus.UNAUTHORIZED, ProblemTypes.UNAUTHENTICATED,
                         "Authentication required", "Authentication is required to access this resource.");
                 return;
@@ -47,6 +48,7 @@ public class CurrentIdentityFilter extends OncePerRequestFilter {
             List<SimpleGrantedAuthority> roles = user.roles().stream()
                     .map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
             SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt.getToken(), roles));
+            request.setAttribute(CURRENT_USER, user);
             chain.doFilter(request, response);
         } catch (NumberFormatException invalidSubject) {
             problem(request, response, HttpStatus.UNAUTHORIZED, ProblemTypes.UNAUTHENTICATED,
