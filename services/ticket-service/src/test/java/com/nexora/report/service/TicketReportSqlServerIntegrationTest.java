@@ -44,10 +44,12 @@ import com.nexora.identity.IdentityClient.UserIdentity;
 import com.nexora.identity.IdentityClient;
 import com.nexora.report.dto.TicketReportFilter;
 import com.nexora.report.dto.TicketReportQuery;
+import com.nexora.support.SqlOnlyTest;
 import com.nexora.ticket.dto.response.TicketSummaryResponse;
 import com.nexora.ticket.entity.TicketStatus;
 
 @SpringBootTest
+@SqlOnlyTest
 @Testcontainers
 @Transactional
 @EnabledIfEnvironmentVariable(named = "RUN_SQLSERVER_IT", matches = "(?i)true")

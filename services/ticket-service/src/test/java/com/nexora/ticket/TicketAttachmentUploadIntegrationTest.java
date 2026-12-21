@@ -46,8 +46,10 @@ import com.nexora.common.storage.FileStorageException;
 import com.nexora.common.storage.FileStorageService;
 import com.nexora.identity.IdentityClient;
 import com.nexora.identity.IdentityClient.UserIdentity;
+import com.nexora.support.SqlOnlyTest;
 
 @SpringBootTest
+@SqlOnlyTest
 @AutoConfigureMockMvc
 @Testcontainers
 @EnabledIfEnvironmentVariable(named = "RUN_SQLSERVER_IT", matches = "(?i)true")

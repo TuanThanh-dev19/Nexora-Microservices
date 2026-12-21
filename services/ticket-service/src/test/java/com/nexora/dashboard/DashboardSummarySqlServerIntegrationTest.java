@@ -33,9 +33,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.nexora.dashboard.application.DashboardSummaryService;
 import com.nexora.dashboard.application.DashboardViewer;
 import com.nexora.dashboard.dto.DashboardSummaryResponse;
+import com.nexora.support.SqlOnlyTest;
 import com.nexora.user.entity.RoleCode;
 
 @SpringBootTest
+@SqlOnlyTest
 @Testcontainers
 @Transactional
 @EnabledIfEnvironmentVariable(named = "RUN_SQLSERVER_IT", matches = "(?i)true")

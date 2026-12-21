@@ -5,6 +5,10 @@ spring:
       - optional:file:../../.env[.properties]
   application:
     name: ticket-service
+  data:
+    mongodb:
+      uri: ${TICKET_MONGO_URI}
+      auto-index-creation: true
   datasource:
     url: ${TICKET_DB_URL}
     username: ${TICKET_DB_USERNAME}
