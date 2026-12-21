@@ -1,0 +1,227 @@
+"""Run Gateway contract tests on disposable Ticket storage."""
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.request
+from contextlib import ExitStack
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+POSTMAN = ROOT / "tests/postman"
+ENVIRONMENT = POSTMAN / "local.postman_environment.json"
+GATEWAY = "http://127.0.0.1:8080/api/v1"
+SERVICES = {
+    8081: "backend",
+    8083: "services/identity-service",
+    8084: "services/catalog-service",
+    8085: "services/ticket-service",
+    8080: "services/api-gateway",
+}
+
+
+def docker(*args, **options):
+    return subprocess.check_output(["docker", *args], text=True, encoding="utf-8", **options).strip()
+
+
+def container(stack, image, port, *options, **env):
+    cid = docker("run", "--rm", "-d", "-p", f"127.0.0.1::{port}", *options, image,
+                 env={**os.environ, **env})
+    stack.callback(docker, "stop", "-t", "3", cid)
+    return cid, int(docker("port", cid, f"{port}/tcp").split(":")[-1])
+
+
+def sql(cid, query):
+    # sqlcmd reads the temporary container's own credential inside the container.
+    return docker("exec", "-i", cid, "bash", "-c",
+                  '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -b -l 2',
+                  input=query + "\nGO\n", stderr=subprocess.STDOUT)
+
+
+def storage(stack):
+    password = secrets.token_urlsafe(24) + "aA1!"
+    cid, sql_port = container(stack, "mcr.microsoft.com/mssql/server:2022-CU26-ubuntu-22.04",
+                              1433, "-e", "ACCEPT_EULA=Y", "-e", "MSSQL_SA_PASSWORD",
+                              MSSQL_SA_PASSWORD=password)
+    _, mongo_port = container(stack, "mongo:8.0", 27017)
+    for attempt in range(60):
+        try:
+            sql(cid, "SELECT 1")
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 59:
+                raise
+            time.sleep(1)
+    sql(cid, "CREATE DATABASE ticket_e2e")
+    return cid, dict(
+        TICKET_DB_URL=f"jdbc:sqlserver://127.0.0.1:{sql_port};databaseName=ticket_e2e;"
+                      "encrypt=true;trustServerCertificate=true",
+        TICKET_DB_USERNAME="sa", TICKET_DB_PASSWORD=password,
+        TICKET_MONGO_URI=f"mongodb://127.0.0.1:{mongo_port}/ticket_e2e",
+        TICKET_FILE_STORAGE_ROOT=stack.enter_context(tempfile.TemporaryDirectory()),
+        IDENTITY_SERVICE_URL="http://127.0.0.1:8083", CATALOG_INTERNAL_URL="http://127.0.0.1:8084",
+    )
+
+
+def seed(cid, values, marker):
+    category, form, location, tech, other = (int(values[k]) for k in (
+        "categoryId", "formVersionId", "locationId", "technicianId", "ineligibleTechnicianId"))
+    sql(cid, f"""
+        USE ticket_e2e;
+        SET QUOTED_IDENTIFIER ON;
+        SET IDENTITY_INSERT dbo.incident_categories ON;
+        INSERT dbo.incident_categories(id,code,name) VALUES ({category},'{marker}','Gateway safety');
+        SET IDENTITY_INSERT dbo.incident_categories OFF;
+        SET IDENTITY_INSERT dbo.category_form_versions ON;
+        INSERT dbo.category_form_versions(id,category_id,version_number,form_status,published_at)
+        VALUES ({form},{category},1,'PUBLISHED',SYSUTCDATETIME());
+        SET IDENTITY_INSERT dbo.category_form_versions OFF;
+        INSERT dbo.field_definitions(form_version_id,field_key,label,field_type,required,display_order)
+        VALUES ({form},'impact_scope','Impact scope','TEXTAREA',1,1);
+        INSERT dbo.technician_profiles(technician_id,available) VALUES ({tech},1),({other},0);
+        INSERT dbo.technician_service_areas(technician_id,location_id) VALUES ({tech},{location});
+    """)
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def start(stack, directory, command, env):
+    process = subprocess.Popen(command, cwd=ROOT / directory, env={**os.environ, **env},
+                               stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    stack.callback(stop, process)
+    return process
+
+
+def wait_for_services(processes):
+    pending = set(processes)
+    for _ in range(120):
+        for port, process in processes.items():
+            if process.poll() is not None:
+                raise RuntimeError(f"Process for port {port} exited early")
+            if port in pending:
+                path = "/actuator/health"
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=2):
+                        pending.remove(port)
+                except OSError:
+                    pass
+        if not pending:
+            return
+        time.sleep(1)
+    raise TimeoutError(f"Not ready: {pending}")
+
+
+def launch(stack, ticket_env):
+    gateway_env = dict(IDENTITY_SERVICE_URL="http://127.0.0.1:8083",
+                       CATALOG_SERVICE_URL="http://127.0.0.1:8084",
+                       TICKET_SERVICE_URL="http://127.0.0.1:8085",
+                       NOTIFICATION_SERVICE_URL="http://127.0.0.1:8081",
+                       MONOLITH_URL="http://127.0.0.1:8081")
+    processes = {}
+    for port, directory in SERVICES.items():
+        jar, = (ROOT / directory / "target").glob("*.jar")
+        command = ["java", "-Djava.net.preferIPv4Stack=true", "-Xmx260m", "-XX:ActiveProcessorCount=2",
+                   "-jar", str(jar), "--server.address=127.0.0.1", f"--server.port={port}",
+                   "--app.bootstrap.admin.enabled=false", "--logging.level.root=WARN"]
+        processes[port] = start(stack, directory, command, {8080: gateway_env, 8085: ticket_env}.get(port, {}))
+    wait_for_services(processes)
+
+
+def verify_openapi():
+    # Gateway /v3/api-docs is still served by the monolith. Read each upstream directly.
+    baseline = json.loads((ROOT / "tests/contracts/openapi-monolith.json").read_text(encoding="utf-8-sig"))
+    expected = {(path, method): op for path, methods in baseline["paths"].items()
+                for method, op in methods.items() if not path.startswith(("/api/v1/notifications", "/api/v1/public/"))}
+    remaining = set(expected)
+    for port in (8083, 8084, 8085):
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v3/api-docs", timeout=20) as response:
+            spec = json.load(response)
+        for path, methods in spec["paths"].items():
+            if not path.startswith("/api/v1/"):
+                continue
+            for method, op in methods.items():
+                key = (path, method)
+                if key not in remaining:
+                    raise AssertionError(f"Unexpected or duplicate operation {key}")
+                remaining.remove(key)
+                original = expected[key]
+                if original.get("requestBody") != op.get("requestBody"):
+                    raise AssertionError(f"Request body differs for {key}")
+                # Surface known documentation gaps separately from runtime assertions.
+                changes = []
+                if original.get("parameters") != op.get("parameters"):
+                    changes.append("parameters")
+                before, after = original["responses"], op["responses"]
+                if set(before) != set(after):
+                    changes.append("response codes")
+                if any(before[k].get("content") != after[k].get("content") for k in before.keys() & after.keys()):
+                    changes.append("response content")
+                if changes:
+                    print("OpenAPI difference:", method.upper(), path, ", ".join(changes))
+        for name, schema in spec["components"]["schemas"].items():
+            if baseline["components"]["schemas"].get(name) != schema:
+                print("OpenAPI schema difference:", SERVICES[port], name)
+    if remaining:
+        raise AssertionError(f"Missing operations: {sorted(remaining)}")
+    print(f"Verified {len(expected)} upstream operations and request body declarations")
+
+
+def verify_target(values, marker):
+    # Refuse to submit tickets if the Gateway still points to the local monolith.
+    credentials = {"email": values["requesterEmail"], "password": values["requesterPassword"]}
+    login = urllib.request.Request(GATEWAY + "/auth/login", data=json.dumps(credentials).encode(),
+                                   headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(login, timeout=15) as response:
+        token = json.load(response)["accessToken"]
+    categories = urllib.request.Request(GATEWAY + "/categories", headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(categories, timeout=15) as response:
+        if [item["code"] for item in json.load(response)] != [marker]:
+            raise RuntimeError("Gateway did not return the isolated Ticket fixture")
+
+
+def regression():
+    subprocess.run([shutil.which("npx"), "--yes", "newman@6.2.1", "run",
+                    "ticket-regression.postman_collection.json", "-e", ENVIRONMENT.name,
+                    "--env-var", f"baseUrl={GATEWAY}", "--no-insecure-file-read",
+                    "--reporter-cli-no-console", "--color", "off"], cwd=POSTMAN, check=True, timeout=240)
+
+
+def main():
+    values = {v["key"]: v["value"] for v in json.loads(ENVIRONMENT.read_text(encoding="utf-8-sig"))["values"]}
+    ports = list(SERVICES)
+    for port in ports:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", port))
+    with ExitStack() as stack:
+        cid, ticket_env = storage(stack)
+        launch(stack, ticket_env)
+        verify_openapi()
+        marker = "E2E-" + secrets.token_hex(8)
+        seed(cid, values, marker)
+        verify_target(values, marker)
+        regression()
+        count = 2
+        sql(cid, f"""
+            USE ticket_e2e;
+            IF (SELECT COUNT(*) FROM dbo.tickets WHERE ticket_status = 'CLOSED') <> {count}
+                OR (SELECT COUNT(*) FROM dbo.tickets) <> {count}
+                OR (SELECT COUNT(*) FROM dbo.ticket_outbox WHERE status = 'PENDING') <> {2 * count}
+                THROW 51000, 'Unexpected Ticket or outbox totals', 1;
+        """)
+        print(f"Verified {count} closed tickets and {2 * count} pending outbox events")
+
+
+if __name__ == "__main__":
+    main()
