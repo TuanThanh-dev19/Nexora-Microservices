@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUN_SQLSERVER_IT: ${{ matrix.service == 'ticket-service' && 'true' || 'false' }}
+      RUN_MONGODB_IT: ${{ matrix.service == 'ticket-service' && 'true' || 'false' }}
     strategy:
       matrix:
         service: [api-gateway, identity-service, catalog-service, ticket-service]
@@ -42,6 +43,9 @@ jobs:
           cache: maven
       - run: chmod +x mvnw
       - run: ./mvnw --batch-mode verify
+      - name: Verify the Ticket comment migration on an isolated MongoDB
+        if: matrix.service == 'ticket-service'
+        run: python3 -B ../../infrastructure/mongodb/test_ticket_comments.py
 
   frontend:
     runs-on: ubuntu-latest
