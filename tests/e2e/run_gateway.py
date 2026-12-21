@@ -1,4 +1,5 @@
-"""Run Gateway contract tests on disposable Ticket storage."""
+"""Run Gateway contract tests and the optional browser workflow on disposable Ticket storage."""
+import argparse
 import json
 import os
 import secrets
@@ -111,7 +112,7 @@ def wait_for_services(processes):
             if process.poll() is not None:
                 raise RuntimeError(f"Process for port {port} exited early")
             if port in pending:
-                path = "/actuator/health"
+                path = "/" if port == 5173 else "/actuator/health"
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=2):
                         pending.remove(port)
@@ -123,7 +124,7 @@ def wait_for_services(processes):
     raise TimeoutError(f"Not ready: {pending}")
 
 
-def launch(stack, ticket_env):
+def launch(stack, ticket_env, browser):
     gateway_env = dict(IDENTITY_SERVICE_URL="http://127.0.0.1:8083",
                        CATALOG_SERVICE_URL="http://127.0.0.1:8084",
                        TICKET_SERVICE_URL="http://127.0.0.1:8085",
@@ -136,6 +137,11 @@ def launch(stack, ticket_env):
                    "-jar", str(jar), "--server.address=127.0.0.1", f"--server.port={port}",
                    "--app.bootstrap.admin.enabled=false", "--logging.level.root=WARN"]
         processes[port] = start(stack, directory, command, {8080: gateway_env, 8085: ticket_env}.get(port, {}))
+    if browser:
+        processes[5173] = start(stack, "frontend", [
+            "node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5173", "--strictPort"
+        ], dict(VITE_API_BASE_URL="/api/v1", VITE_TICKET_WORKFLOW_MOCK="false", VITE_ADMIN_USER_MOCK="false",
+                VITE_DASHBOARD_MOCK="false", VITE_TECHNICIAN_MOCK="false"))
     wait_for_services(processes)
 
 
@@ -199,20 +205,28 @@ def regression():
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--browser", action="store_true", help="Also run the Playwright ticket workflow")
+    options = parser.parse_args()
     values = {v["key"]: v["value"] for v in json.loads(ENVIRONMENT.read_text(encoding="utf-8-sig"))["values"]}
     ports = list(SERVICES)
+    if options.browser:
+        ports.append(5173)
     for port in ports:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", port))
     with ExitStack() as stack:
         cid, ticket_env = storage(stack)
-        launch(stack, ticket_env)
+        launch(stack, ticket_env, options.browser)
         verify_openapi()
         marker = "E2E-" + secrets.token_hex(8)
         seed(cid, values, marker)
         verify_target(values, marker)
         regression()
-        count = 2
+        if options.browser:
+            subprocess.run(["node", "ticket-workflow.mjs"], cwd=Path(__file__).parent, check=True, timeout=180,
+                           env={**os.environ, "E2E_CATEGORY_CODE": marker})
+        count = 3 if options.browser else 2
         sql(cid, f"""
             USE ticket_e2e;
             IF (SELECT COUNT(*) FROM dbo.tickets WHERE ticket_status = 'CLOSED') <> {count}
