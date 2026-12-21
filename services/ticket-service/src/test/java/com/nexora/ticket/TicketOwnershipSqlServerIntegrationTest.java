@@ -8,8 +8,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -27,6 +30,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockPart;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -209,5 +213,147 @@ class TicketOwnershipSqlServerIntegrationTest {
         mvc.perform(get(TICKETS).with(as(FORMER))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(2))
                 .andExpect(jsonPath("$.content[*].ticketNumber", containsInAnyOrder("NX-MINE", "NX-ALICE")));
+    }
+
+    private static final String VERSION = "{\"version\":7}";
+    private static final String WORK_LOG = """
+            {"version":7,"logType":"PROGRESS","content":"Diagnostic update","startedAt":"2026-10-05T09:00:00Z"}
+            """;
+    private static final String RESOLVE = """
+            {"version":%d,"resolutionOutcome":"FIXED","resolutionSummary":"Replaced cable"}
+            """;
+
+    private ResultActions action(long viewer, long id, String action, String body) throws Exception {
+        return mvc.perform(post(TICKETS + "/{id}/" + action, id).with(as(viewer))
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions upload(long viewer) throws Exception {
+        var metadata = new MockPart("metadata", "{\"attachmentType\":\"WORK_RESULT\"}".getBytes(StandardCharsets.UTF_8));
+        var file = new MockPart("files", "result.png", PNG, MediaType.IMAGE_PNG);
+        return mvc.perform(multipart(TICKETS + "/{id}/attachments", aliceTicket).part(metadata, file).with(as(viewer)));
+    }
+
+    private Map<String, Object> snapshot() throws Exception {
+        try (var files = Files.list(root)) {
+            return Map.of(
+                    "tickets", db.queryForList("SELECT * FROM dbo.tickets ORDER BY id"),
+                    "assignments", db.queryForList("SELECT * FROM dbo.ticket_assignments ORDER BY id"),
+                    "history", db.queryForList("SELECT * FROM dbo.ticket_status_history ORDER BY id"),
+                    "logs", db.queryForList("SELECT * FROM dbo.work_logs ORDER BY id"),
+                    "attachments", db.queryForList("SELECT * FROM dbo.ticket_attachments ORDER BY id"),
+                    "outbox", db.queryForList("SELECT * FROM dbo.ticket_outbox ORDER BY event_id"),
+                    "files", files.sorted().toList());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {ALICE, BOB})
+    void onlyTheReportingRequesterCanCloseEvenWithTheCorrectVersion(long owner) throws Exception {
+        long id = ticket(owner, "NX-RESOLVED", "RESOLVED");
+        long stranger = owner == ALICE ? BOB : ALICE;
+        var before = snapshot();
+        hidden(action(stranger, id, "close", VERSION), "ticket");
+        hidden(action(stranger, id, "close", "{\"version\":1}"), "ticket");
+        for (long reader : List.of(MANAGER, ADMIN)) {
+            action(reader, id, "close", VERSION).andExpect(status().isForbidden());
+        }
+        assertThat(snapshot()).isEqualTo(before);
+
+        action(owner, id, "close", VERSION).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED")).andExpect(jsonPath("$.version").value(8));
+        assertThat(db.queryForList("SELECT changed_by FROM dbo.ticket_status_history WHERE ticket_id=?",
+                Long.class, id)).containsExactly(owner);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {ALICE, BOB, CURRENT, FORMER, OTHER})
+    void nonManagersCannotReviewOrManageAssignments(long viewer) throws Exception {
+        long submitted = ticket(ALICE, "NX-NEW", "SUBMITTED");
+        long reviewed = ticket(ALICE, "NX-REVIEWED", "UNDER_REVIEW");
+        long assigned = assignedTicket();
+        var before = snapshot();
+        action(viewer, submitted, "review", VERSION).andExpect(status().isForbidden());
+        action(viewer, reviewed, "assign", "{\"version\":7,\"technicianId\":5}").andExpect(status().isForbidden());
+        action(viewer, assigned, "reassign", "{\"version\":7,\"technicianId\":7,\"reason\":\"Shift\"}")
+                .andExpect(status().isForbidden());
+        mvc.perform(get(TICKETS + "/{id}/eligible-technicians", reviewed).with(as(viewer)))
+                .andExpect(status().isForbidden());
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    private long assignedTicket() {
+        long id = ticket(ALICE, "NX-ASSIGNED", "ASSIGNED");
+        db.update("""
+                INSERT dbo.ticket_assignments(ticket_id,technician_id,assigned_by,assigned_at,ended_at)
+                VALUES (?,?,?,'2026-10-01','2026-10-02'),(?,?,?,'2026-10-03',NULL)
+                """, id, FORMER, MANAGER, id, CURRENT, MANAGER);
+        return id;
+    }
+
+    @Test
+    void formerTechnicianWithRequesterRoleCanReadButCannotCloseAnotherReportersTicket() throws Exception {
+        long id = ticket(ALICE, "NX-RESOLVED", "RESOLVED");
+        db.update("""
+                INSERT dbo.ticket_assignments(ticket_id,technician_id,assigned_by,assigned_at,ended_at)
+                VALUES (?,?,?,'2026-10-01','2026-10-02')
+                """, id, FORMER, MANAGER);
+        when(identity.get(FORMER)).thenReturn(user(FORMER, "TECHNICIAN", "REQUESTER"));
+        mvc.perform(get(TICKETS + "/{id}", id).with(as(FORMER))).andExpect(status().isOk());
+        var before = snapshot();
+        action(FORMER, id, "close", VERSION).andExpect(status().isForbidden());
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {ALICE, BOB})
+    void requesterCannotPerformTechnicianActionsRegardlessOfOwnership(long viewer) throws Exception {
+        long assigned = assignedTicket();
+        var before = snapshot();
+        action(viewer, assigned, "start", VERSION).andExpect(status().isForbidden());
+        action(viewer, aliceTicket, "work-logs", WORK_LOG).andExpect(status().isForbidden());
+        action(viewer, aliceTicket, "resolve", RESOLVE.formatted(7)).andExpect(status().isForbidden());
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @Test
+    void unrelatedTechnicianCannotActOnSomeoneElsesAssignment() throws Exception {
+        long assigned = assignedTicket();
+        var before = snapshot();
+        hidden(action(OTHER, assigned, "start", VERSION), "ticket");
+        hidden(action(OTHER, aliceTicket, "work-logs", WORK_LOG), "ticket");
+        hidden(action(OTHER, aliceTicket, "resolve", RESOLVE.formatted(7)), "ticket");
+        hidden(upload(OTHER), "ticket");
+        hidden(upload(BOB), "ticket");
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @Test
+    void readAccessDoesNotAllowFormerTechnicianToKeepWorking() throws Exception {
+        long assigned = assignedTicket();
+        var before = snapshot();
+        action(FORMER, assigned, "start", VERSION).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value("Only the current assigned technician can start work."));
+        action(FORMER, aliceTicket, "work-logs", WORK_LOG).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value("Only the current assigned technician can add work logs."));
+        action(FORMER, aliceTicket, "resolve", RESOLVE.formatted(7)).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.detail").value("Only the current assigned technician can resolve the ticket."));
+        upload(FORMER).andExpect(status().isForbidden());
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    @Test
+    void managementAndCurrentTechnicianRetainTheirOwnActions() throws Exception {
+        long submitted = ticket(BOB, "NX-NEW", "SUBMITTED");
+        action(MANAGER, submitted, "review", VERSION).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNDER_REVIEW"));
+        action(CURRENT, assignedTicket(), "start", VERSION).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+        action(CURRENT, aliceTicket, "work-logs", WORK_LOG).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.technician.id").value((int) CURRENT));
+        action(CURRENT, aliceTicket, "resolve", RESOLVE.formatted(8))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RESOLVED"));
+        assertThat(db.queryForList("SELECT aggregate_id FROM dbo.ticket_outbox", Long.class))
+                .containsExactly(aliceTicket);
     }
 }
