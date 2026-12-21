@@ -42,7 +42,7 @@ management:
 
 app:
   file-storage:
-    root: ${FILE_STORAGE_ROOT:../../.data/uploads}
+    root: ${TICKET_FILE_STORAGE_ROOT:../../.data/uploads}
   catalog:
     url: ${CATALOG_INTERNAL_URL:http://localhost:8084}
   identity:
