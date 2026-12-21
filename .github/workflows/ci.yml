@@ -25,6 +25,8 @@ jobs:
 
   services:
     runs-on: ubuntu-latest
+    env:
+      RUN_SQLSERVER_IT: ${{ matrix.service == 'ticket-service' && 'true' || 'false' }}
     strategy:
       matrix:
         service: [api-gateway, identity-service, catalog-service, ticket-service]
