@@ -21,6 +21,7 @@ SERVICES = {
     8083: "services/identity-service",
     8084: "services/catalog-service",
     8085: "services/ticket-service",
+    8086: "services/notification-service",
     8080: "services/api-gateway",
 }
 
@@ -125,11 +126,11 @@ def wait_for_services(processes):
     raise TimeoutError(f"Not ready: {pending}")
 
 
-def launch(stack, ticket_env, browser):
+def launch(stack, ticket_env, browser, notification_env):
     gateway_env = dict(IDENTITY_SERVICE_URL="http://127.0.0.1:8083",
                        CATALOG_SERVICE_URL="http://127.0.0.1:8084",
                        TICKET_SERVICE_URL="http://127.0.0.1:8085",
-                       NOTIFICATION_SERVICE_URL="http://127.0.0.1:8081",
+                       NOTIFICATION_SERVICE_URL="http://127.0.0.1:8086",
                        MONOLITH_URL="http://127.0.0.1:8081")
     processes = {}
     for port, directory in SERVICES.items():
@@ -137,7 +138,8 @@ def launch(stack, ticket_env, browser):
         command = ["java", "-Djava.net.preferIPv4Stack=true", "-Xmx260m", "-XX:ActiveProcessorCount=2",
                    "-jar", str(jar), "--server.address=127.0.0.1", f"--server.port={port}",
                    "--app.bootstrap.admin.enabled=false", "--logging.level.root=WARN"]
-        processes[port] = start(stack, directory, command, {8080: gateway_env, 8085: ticket_env}.get(port, {}))
+        env = {8080: gateway_env, 8085: ticket_env, 8086: notification_env}.get(port, {})
+        processes[port] = start(stack, directory, command, env)
     if browser:
         processes[5173] = start(stack, "frontend", [
             "node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5173", "--strictPort"
@@ -177,13 +179,18 @@ def service_contract():
                     overdueTickets=number, statusCounts={"type": "object", "additionalProperties": number})
     report = model("TicketReportResponse", summary=summary, tickets=schema_ref("PageResponseTicketSummaryResponse"))
 
-    def response(path, status, media_type, schema):
-        paths["/api/v1/" + path]["get"]["responses"][status] = {"content": {media_type: {"schema": schema}}}
+    def response(path, status, media_type, schema, method="get"):
+        paths["/api/v1/" + path][method]["responses"][status] = {"content": {media_type: {"schema": schema}}}
 
     response("reports/tickets", "200", "application/json", report)
     response("reports/tickets/export", "200", "text/csv", {"type": "string", "format": "binary"})
     for path in ("dashboard/summary", "reports/tickets", "reports/tickets/export"):
         response(path, "503", "application/problem+json", schema_ref("ProblemDetail"))
+    for path, operations in paths.items():
+        if path.startswith("/api/v1/notifications"):
+            for method in operations:
+                response(path.removeprefix("/api/v1/"), "503", "application/problem+json",
+                         schema_ref("ProblemDetail"), method)
     return spec
 
 
@@ -203,9 +210,9 @@ def verify_openapi():
     # Gateway /v3/api-docs is still served by the monolith. Read each upstream directly.
     baseline = service_contract()
     expected = {(path, method): op for path, methods in baseline["paths"].items()
-                for method, op in methods.items() if not path.startswith(("/api/v1/notifications", "/api/v1/public/"))}
+                for method, op in methods.items() if not path.startswith("/api/v1/public/")}
     remaining = set(expected)
-    for port in (8083, 8084, 8085):
+    for port in (8083, 8084, 8085, 8086):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/v3/api-docs", timeout=20) as response:
             spec = json.load(response)
         if spec.get("security") != baseline.get("security"):
@@ -240,17 +247,32 @@ def verify_openapi():
     print(f"Verified {len(expected)} upstream OpenAPI contracts")
 
 
-def verify_target(values, marker):
+def verify_target(values, marker, mongo):
     # Refuse to submit tickets if the Gateway still points to the local monolith.
     credentials = {"email": values["requesterEmail"], "password": values["requesterPassword"]}
     login = urllib.request.Request(GATEWAY + "/auth/login", data=json.dumps(credentials).encode(),
                                    headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(login, timeout=15) as response:
-        token = json.load(response)["accessToken"]
+        session = json.load(response)
+        token = session["accessToken"]
     categories = urllib.request.Request(GATEWAY + "/categories", headers={"Authorization": "Bearer " + token})
     with urllib.request.urlopen(categories, timeout=15) as response:
         if [item["code"] for item in json.load(response)] != [marker]:
             raise RuntimeError("Gateway did not return the isolated Ticket fixture")
+    # Seed only the disposable Notification container. The Ticket publisher remains disabled.
+    recipient = int(session["user"]["id"])
+    docker("exec", "-i", mongo, "mongosh", "--quiet", "--norc", "--file", "/dev/stdin", input=f"""
+        db.getSiblingDB("notification_e2e").notifications.insertOne({{
+            recipientId: NumberLong("{recipient}"), eventKey: "{marker}", type: "TICKET_RESOLVED",
+            title: "Gateway notification", message: "Check the notification inbox",
+            createdAt: new Date(), read: false
+        }})
+    """)
+    inbox = urllib.request.Request(GATEWAY + "/notifications?unreadOnly=true",
+                                   headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(inbox, timeout=15) as response:
+        if [doc["eventKey"] for doc in json.load(response)["content"]] != [marker]:
+            raise RuntimeError("Gateway did not return the isolated Notification fixture")
 
 
 def regression():
@@ -273,11 +295,14 @@ def main():
             sock.bind(("127.0.0.1", port))
     with ExitStack() as stack:
         cid, ticket_env = storage(stack)
-        launch(stack, ticket_env, options.browser)
+        mongo, port = container(stack, "mongo:8.0", 27017)
+        notification_env = dict(NOTIFICATION_MONGO_URI=f"mongodb://127.0.0.1:{port}/notification_e2e",
+                                IDENTITY_SERVICE_URL="http://127.0.0.1:8083")
+        launch(stack, ticket_env, options.browser, notification_env)
         verify_openapi()
         marker = "E2E-" + secrets.token_hex(8)
         seed(cid, values, marker)
-        verify_target(values, marker)
+        verify_target(values, marker, mongo)
         regression()
         if options.browser:
             subprocess.run(["node", "ticket-workflow.mjs"], cwd=Path(__file__).parent, check=True, timeout=180,

@@ -56,6 +56,30 @@ async function action(page, label, path, fill, status = 200) {
   return response.json()
 }
 
+async function verifyInbox(page) {
+  const [list] = await Promise.all([
+    expectResponse(page, 'GET', '/notifications'),
+    button(page, 'Thông báo (1 chưa đọc)').click(),
+  ])
+  const inbox = await list.json()
+  assert.equal(inbox.totalElements, 1)
+  const [item] = inbox.content
+  assert.equal(item.eventKey, process.env.E2E_CATEGORY_CODE)
+  assert.equal(item.read, false)
+  const [changed, count] = await Promise.all([
+    expectResponse(page, 'PATCH', '/notifications/' + item.id + '/read'),
+    expectResponse(page, 'GET', '/notifications/unread-count'),
+    button(page, 'Gateway notification - Chưa đọc').click(),
+  ])
+  const result = await changed.json()
+  assert.equal(result.id, item.id)
+  assert.equal(result.read, true)
+  assert.ok(result.readAt)
+  assert.equal((await count.json()).unreadCount, 0)
+  await button(page, 'Thông báo').waitFor()
+  console.log('Notification list, mark-read and unread count passed')
+}
+
 async function createTicket(page) {
   const [categories] = await Promise.all([
     expectResponse(page, 'GET', '/categories'),
@@ -138,6 +162,7 @@ async function report(page, number) {
 
 try {
   const requester = await login('requester')
+  await verifyInbox(requester)
   const { id, ticketNumber } = await createTicket(requester)
   const ticket = '/tickets/' + id
   const manager = await login('manager')
