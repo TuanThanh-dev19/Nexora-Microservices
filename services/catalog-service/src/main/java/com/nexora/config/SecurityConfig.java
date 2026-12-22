@@ -1,6 +1,7 @@
 package com.nexora.config;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.List;
 
 import javax.crypto.SecretKey;
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -43,12 +45,17 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
+            @Value("${app.internal.service-key}") String serviceKey,
             JwtRoleConverter jwtRoleConverter,
             IdentityClient identityClient,
             ObjectMapper objectMapper,
             ProblemAuthenticationEntryPoint authenticationEntryPoint,
             ProblemAccessDeniedHandler accessDeniedHandler) throws Exception {
 
+        if (serviceKey.isBlank() || serviceKey.length() < 32) {
+            throw new IllegalArgumentException("INTERNAL_SERVICE_KEY must contain at least 32 characters");
+        }
+        byte[] expected = serviceKey.getBytes(StandardCharsets.UTF_8);
         JwtAuthenticationConverter jwtAuthenticationConverter = new JwtAuthenticationConverter();
         jwtAuthenticationConverter.setJwtGrantedAuthoritiesConverter(jwtRoleConverter);
 
@@ -60,7 +67,14 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/v1/public/**", "/api/v1/auth/login", "/actuator/health").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
-                        .requestMatchers("/internal/v1/**").permitAll()
+                        .requestMatchers("/internal/v1/**").access((authentication, context) -> {
+                            var keys = context.getRequest().getHeaders("X-Nexora-Service-Key");
+                            boolean allowed = keys.hasMoreElements()
+                                    && MessageDigest.isEqual(expected, keys.nextElement().getBytes(StandardCharsets.UTF_8))
+                                    && !keys.hasMoreElements();
+                            return new AuthorizationDecision(allowed);
+                        })
+                        .requestMatchers("/internal/**").denyAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions

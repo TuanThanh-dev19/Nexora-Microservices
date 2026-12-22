@@ -16,6 +16,7 @@ class StripInternalHeadersFilterTest {
     void removesInternalHeadersButPreservesAuthorization() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("X-Nexora-User-Id", "spoofed");
+        request.addHeader("x-NEXORA-service-KEY", "external");
         request.addHeader("Authorization", "Bearer token");
         AtomicReference<HttpServletRequest> forwarded = new AtomicReference<>();
 
@@ -23,9 +24,11 @@ class StripInternalHeadersFilterTest {
                 (wrapped, response) -> forwarded.set((HttpServletRequest) wrapped));
 
         assertThat(forwarded.get().getHeader("x-nexora-user-id")).isNull();
+        assertThat(forwarded.get().getHeader("X-Nexora-Service-Key")).isNull();
+        assertThat(Collections.list(forwarded.get().getHeaders("X-Nexora-Service-Key"))).isEmpty();
         assertThat(Collections.list(forwarded.get().getHeaders("X-Nexora-User-Id"))).isEmpty();
         assertThat(Collections.list(forwarded.get().getHeaderNames()))
-                .contains("Authorization").doesNotContain("X-Nexora-User-Id");
+                .contains("Authorization").doesNotContain("X-Nexora-User-Id", "x-NEXORA-service-KEY");
         assertThat(forwarded.get().getHeader("Authorization")).isEqualTo("Bearer token");
     }
 }
