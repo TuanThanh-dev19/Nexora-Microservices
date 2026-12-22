@@ -43,6 +43,11 @@ management:
         include: health,info
 
 app:
+  audit:
+    enabled: ${AUDIT_CONSUMER_ENABLED:false}
+    topic: ${TICKET_AUDIT_TOPIC:nexora.ticket.audit.v1}
+    group: ${AUDIT_CONSUMER_GROUP:nexora.notification.audit.v1}
+    dlt: ${AUDIT_DLT_TOPIC:nexora.ticket.audit.v1.dlt}
   events:
     enabled: ${NOTIFICATION_CONSUMER_ENABLED:false}
     group: ${NOTIFICATION_CONSUMER_GROUP:nexora.notification.v1}

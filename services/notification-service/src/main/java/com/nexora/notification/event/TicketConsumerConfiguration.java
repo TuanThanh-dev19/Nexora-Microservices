@@ -9,6 +9,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,20 +26,31 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "app.events.enabled", havingValue = "true")
+@ConditionalOnExpression("${app.events.enabled:false} or ${app.audit.enabled:false}")
 class TicketConsumerConfiguration {
     private static final Logger log = LoggerFactory.getLogger(TicketConsumerConfiguration.class);
 
     @Bean
+    @ConditionalOnProperty(name = "app.events.enabled", havingValue = "true")
     NotificationInbox notificationInbox(MongoTemplate mongo) {
         return new NotificationInbox(mongo);
     }
 
     @Bean
+    @ConditionalOnProperty(name = "app.events.enabled", havingValue = "true")
     TicketEventConsumer ticketEventConsumer(ObjectMapper json, NotificationInbox inbox,
             @Value("${app.events.group}") String group) {
         Assert.hasText(group, "A stable notification consumer group is required");
         return new TicketEventConsumer(new TicketEventDecoder(json), inbox);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.audit.enabled", havingValue = "true")
+    TicketAuditConsumer ticketAuditConsumer(ObjectMapper json, MongoTemplate mongo,
+            @Value("${app.audit.group}") String group, @Value("${app.events.group}") String inboxGroup) {
+        Assert.hasText(group, "Audit consumer group is required");
+        Assert.isTrue(!group.equals(inboxGroup), "Audit and notification groups must be distinct");
+        return new TicketAuditConsumer(new TicketAuditDecoder(json), mongo);
     }
 
     @Bean
@@ -52,12 +64,17 @@ class TicketConsumerConfiguration {
 
     @Bean
     DefaultErrorHandler ticketErrorHandler(KafkaTemplate<byte[], byte[]> kafka,
-            @Value("${app.events.topic}") String source, @Value("${app.events.dlt}") String dlt) {
-        Assert.hasText(source, "A Ticket source topic is required");
-        Assert.hasText(dlt, "A dead-letter topic is required");
-        Assert.isTrue(!source.equals(dlt), "The dead-letter topic must differ from the source");
-        var handler = new DefaultErrorHandler((record, failure) -> recover(kafka, dlt, record, failure),
-                new FixedBackOff(1000L, 2L));
+            @Value("${app.events.topic}") String source, @Value("${app.events.dlt}") String dlt,
+            @Value("${app.audit.topic}") String audit, @Value("${app.audit.dlt}") String auditDlt) {
+        var topics = java.util.List.of(source, dlt, audit, auditDlt);
+        topics.forEach(topic -> Assert.hasText(topic, "Kafka topic is required"));
+        Assert.isTrue(topics.stream().distinct().count() == 4, "Audit, inbox and DLT topics must be distinct");
+        var routes = java.util.Map.of(source, dlt, audit, auditDlt);
+        var handler = new DefaultErrorHandler((record, failure) -> {
+            var destination = routes.get(record.topic());
+            Assert.state(destination != null, "Unknown source topic");
+            recover(kafka, destination, record, failure);
+        }, new FixedBackOff(1000L, 2L));
         handler.addNotRetryableExceptions(InvalidTicketEvent.class);
         return handler;
     }
@@ -80,8 +97,8 @@ class TicketConsumerConfiguration {
         try {
             // Throw on failure so the container seeks back instead of acknowledging a lost event.
             kafka.send(deadLetter).get(20, TimeUnit.SECONDS);
-            log.warn("Ticket event sent to DLT, partition={} offset={} reason={}",
-                    record.partition(), record.offset(), reason);
+            log.warn("Ticket event sent to DLT, source={} partition={} offset={} reason={}",
+                    record.topic(), record.partition(), record.offset(), reason);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("DLT publication interrupted", interrupted);

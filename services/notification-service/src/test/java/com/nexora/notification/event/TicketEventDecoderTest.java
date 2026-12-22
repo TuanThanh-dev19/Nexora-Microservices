@@ -78,7 +78,9 @@ class TicketEventDecoderTest {
     @Test
     void rejectsDltLoops() {
         var config = new TicketConsumerConfiguration();
-        assertThatThrownBy(() -> config.ticketErrorHandler(null, "events", "events"))
+        assertThatThrownBy(() -> config.ticketErrorHandler(null, "events", "events", "audit", "audit.dlt"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> config.ticketErrorHandler(null, "events", "dlt", "audit", "events"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }
