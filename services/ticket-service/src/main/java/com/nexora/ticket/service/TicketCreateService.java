@@ -52,12 +52,13 @@ public class TicketCreateService {
     private final TicketNumberGenerator numbers;
     private final FileStorageService storage;
     private final FileStorageTransactionCleanup cleanup;
+    private final TicketAuditWriter audit;
 
     public TicketCreateService(EntityManager em, JdbcTemplate jdbc, IdentityClient identity,
             CatalogClient catalog, IncidentCategoryRepository categories,
             FieldDefinitionRepository fields, FieldOptionRepository options,
             TicketSubmissionValidator validator, TicketNumberGenerator numbers,
-            FileStorageService storage, FileStorageTransactionCleanup cleanup) {
+            FileStorageService storage, FileStorageTransactionCleanup cleanup, TicketAuditWriter audit) {
         this.em = em;
         this.jdbc = jdbc;
         this.identity = identity;
@@ -69,6 +70,7 @@ public class TicketCreateService {
         this.numbers = numbers;
         this.storage = storage;
         this.cleanup = cleanup;
+        this.audit = audit;
     }
 
     @Transactional
@@ -156,6 +158,7 @@ public class TicketCreateService {
                     (ticket_id, from_status, to_status, transition_action, reason, changed_by, changed_at)
                 VALUES (?, NULL, ?, 'SUBMIT', NULL, ?, ?)
                 """, ticket.getId(), TicketStatus.SUBMITTED.name(), reporter.id(), createdAt);
+        audit.submitted(ticket, reporter.id(), files.size());
         return CreateTicketResponse.from(ticket);
     }
 

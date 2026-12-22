@@ -38,17 +38,19 @@ public class TicketAttachmentUploadService {
     private final FileStorageValidator validator;
     private final FileStorageService storage;
     private final FileStorageTransactionCleanup cleanup;
+    private final TicketAuditWriter audit;
 
     public TicketAttachmentUploadService(TicketRepository tickets,
             TicketAssignmentRepository assignments, TicketAttachmentRepository attachments,
             FileStorageValidator validator, FileStorageService storage,
-            FileStorageTransactionCleanup cleanup) {
+            FileStorageTransactionCleanup cleanup, TicketAuditWriter audit) {
         this.tickets = tickets;
         this.assignments = assignments;
         this.attachments = attachments;
         this.validator = validator;
         this.storage = storage;
         this.cleanup = cleanup;
+        this.audit = audit;
     }
 
     @Transactional
@@ -86,6 +88,7 @@ public class TicketAttachmentUploadService {
                     stored.storageKey(), stored.originalFilename(), stored.contentType(), stored.size(), createdAt)));
         }
         attachments.flush();
+        audit.uploaded(ticket, viewer.id(), created.stream().map(TicketAttachment::getId).toList());
         return created.stream().map(row -> new AttachmentMetadata(row.getId(), null, row.getAttachmentType(),
                 row.getOriginalName(), row.getContentType(), row.getSizeBytes(), uploader, row.getCreatedAt()))
                 .toList();

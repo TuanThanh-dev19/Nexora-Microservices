@@ -58,11 +58,12 @@ public class TicketWorkflowService {
     private final WorkLogRepository workLogs;
     private final TechnicianProfileRepository profiles;
     private final TicketOutboxWriter outbox;
+    private final TicketAuditWriter audit;
 
     public TicketWorkflowService(IdentityClient identity, TicketRepository tickets,
             TicketAssignmentRepository assignments, TicketStatusHistoryRepository histories,
             TechnicianEligibilityService eligibility, WorkLogRepository workLogs,
-            TechnicianProfileRepository profiles, TicketOutboxWriter outbox) {
+            TechnicianProfileRepository profiles, TicketOutboxWriter outbox, TicketAuditWriter audit) {
         this.identity = identity;
         this.tickets = tickets;
         this.assignments = assignments;
@@ -71,6 +72,7 @@ public class TicketWorkflowService {
         this.workLogs = workLogs;
         this.profiles = profiles;
         this.outbox = outbox;
+        this.audit = audit;
     }
 
     public TicketActionResultResponse review(Jwt jwt, Long ticketId, ReviewTicketRequest request) {
@@ -84,6 +86,7 @@ public class TicketWorkflowService {
         histories.save(new TicketStatusHistory(ticket, from, ticket.getStatus(),
                 TicketAction.BEGIN_REVIEW, null, viewer.id(), now()));
         tickets.flush();
+        audit.transition(ticket, viewer.id(), TicketAction.BEGIN_REVIEW, from);
         return new TicketActionResultResponse(ticket.getId(), ticket.getStatus(), ticket.getVersion(), null);
     }
 
@@ -111,6 +114,7 @@ public class TicketWorkflowService {
         histories.save(new TicketStatusHistory(ticket, from, TicketStatus.CLOSED,
                 TicketAction.CLOSE, reason, viewer.id(), at));
         tickets.flush();
+        audit.transition(ticket, viewer.id(), TicketAction.CLOSE, from);
         return new TicketActionResultResponse(ticket.getId(), ticket.getStatus(), ticket.getVersion(), null);
     }
 
@@ -137,6 +141,7 @@ public class TicketWorkflowService {
                 TicketAction.ASSIGN, null, viewer.id(), at));
         outbox.assigned(ticket, assignment, viewer.id());
         tickets.flush();
+        audit.assigned(ticket, viewer.id(), from, assignment);
         var current = new TicketActionResultResponse.CurrentAssignmentResponse(assignment.getId(), ticketId,
                 new TicketActionResultResponse.TechnicianSummary(evaluation.user().id(),
                         evaluation.user().fullName()),
@@ -165,6 +170,7 @@ public class TicketWorkflowService {
         tickets.flush();
         UserIdentity assignedBy = identity.get(assignment.getAssignedBy());
         if (assignedBy == null) throw new IdentityClient.IdentityUnavailableException(null);
+        audit.started(ticket, viewer.id(), from, assignment.getId());
         return new TicketActionResultResponse(ticketId, ticket.getStatus(), ticket.getVersion(),
                 currentAssignment(assignment, viewer, assignedBy));
     }
@@ -195,6 +201,7 @@ public class TicketWorkflowService {
         histories.save(new TicketStatusHistory(ticket, TicketStatus.ASSIGNED, TicketStatus.ASSIGNED,
                 TicketAction.REASSIGN, request.reason(), viewer.id(), at));
         tickets.flush();
+        audit.reassigned(ticket, viewer.id(), current, replacement);
         return new TicketActionResultResponse(ticketId, ticket.getStatus(), ticket.getVersion(),
                 currentAssignment(replacement, evaluation.user(), viewer));
     }
@@ -233,6 +240,7 @@ public class TicketWorkflowService {
                 request.startedAt(), request.endedAt(), request.minutesSpent(), at));
         ticket.touch(at);
         tickets.flush();
+        audit.workLogged(ticket, viewer.id(), log);
         return new WorkLogCreatedResponse(log.getId(), ticketId,
                 new WorkLogResponse.TechnicianSummary(viewer.id(), viewer.fullName()), log.getLogType(),
                 log.getWorkDescription(), log.getStartedAt(), log.getEndedAt(), log.getMinutesSpent(),
@@ -264,6 +272,7 @@ public class TicketWorkflowService {
                 TicketAction.RESOLVE, null, viewer.id(), at));
         outbox.resolved(ticket, history.getId(), viewer.id());
         tickets.flush();
+        audit.resolved(ticket, viewer.id());
         return new TicketActionResultResponse(ticketId, ticket.getStatus(), ticket.getVersion(), null);
     }
 
