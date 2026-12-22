@@ -47,6 +47,13 @@ jobs:
       - name: Verify the Ticket comment migration on an isolated MongoDB
         if: matrix.service == 'ticket-service'
         run: python3 -B ../../infrastructure/mongodb/test_ticket_comments.py
+      - name: Verify Notification migration and rollback on an isolated MongoDB
+        if: matrix.service == 'notification-service'
+        working-directory: infrastructure/mongodb
+        run: |
+          python3 -m venv "$RUNNER_TEMP/notification-tools"
+          "$RUNNER_TEMP/notification-tools/bin/python" -m pip install -r requirements-notification.txt
+          "$RUNNER_TEMP/notification-tools/bin/python" -B test_notifications.py
 
   frontend:
     runs-on: ubuntu-latest
