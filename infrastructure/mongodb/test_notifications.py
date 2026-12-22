@@ -1,4 +1,5 @@
 """Exercise backup, copy and recovery on a disposable authenticated MongoDB 8."""
+from copy import deepcopy
 from datetime import datetime, timezone
 import gzip
 import os
@@ -10,11 +11,12 @@ import time
 import unittest
 from unittest.mock import patch
 
-from bson import Decimal128, Int64, ObjectId
+from bson import Decimal128, Int64, ObjectId, decode, encode
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
 import migrate_notifications as migration
+from notification_cutover import project, reconcile
 from notification_snapshot import (
     SOURCE, TARGET, INBOX, QUARANTINE, AUDIT, capture, create, insert, load, snapshot,
 )
@@ -77,6 +79,67 @@ class NotificationMigrationTest(unittest.TestCase):
 
     def rollback(self):
         migration.rollback(self.client, self.directory)
+
+    def test_forward_delta_and_first_read_failback(self):
+        self.apply()
+        checkpoint = snapshot(self.client)
+        now = datetime.now(timezone.utc)
+        self.source[INBOX].insert_many([
+            dict(self.active, _id="new", eventKey="new"),
+            dict(self.active, _id="orphan", recipientId=11, eventKey="orphan"),
+        ])
+        self.source[AUDIT].insert_one(dict(_id="more", actorId=self.user, createdAt=now))
+        self.source[INBOX].update_one({"_id": self.active["_id"]}, {"$set": {"readAt": now, "read": True}})
+        frozen = snapshot(self.client)
+        cutover = project(checkpoint, frozen, self.refs, SOURCE)
+        self.assertEqual(snapshot(self.client), frozen)
+        self.assertEqual(reconcile(cutover, self.refs), {INBOX: 3, QUARANTINE: 4, AUDIT: 3, "unread": 1})
+        after = deepcopy(cutover)
+        rows = after[TARGET, INBOX].rows
+        rows["new"] = encode(dict(decode(rows["new"]), read=True, readAt=now))
+        back = project(cutover, after, self.refs, TARGET)
+        self.assertEqual(back[SOURCE, INBOX].rows["new"], rows["new"])
+        self.assertEqual(reconcile(back, self.refs)["unread"], 0)
+        self.assertEqual(project(back, back, self.refs, TARGET), back)
+
+    def test_cutover_refuses_unsafe_deltas(self):
+        self.apply()
+        base = snapshot(self.client)
+        active = self.active["_id"]
+        for writer, db, name, key, change in [
+            (SOURCE, SOURCE, AUDIT, "system", {"action": "DELETE"}),
+            (SOURCE, SOURCE, INBOX, "missing-ticket", {"ticketId": 10}),
+            (SOURCE, SOURCE, INBOX, active, None),
+            (SOURCE, TARGET, INBOX, active, {"message": "other writer"}),
+            (TARGET, TARGET, INBOX, active, {"read": True}),
+            (TARGET, TARGET, INBOX, active, {"recipientId": 11, "read": True, "readAt": datetime.now(timezone.utc)}),
+            (TARGET, TARGET, INBOX, "legacy", {"read": False, "readAt": None}),
+            (TARGET, TARGET, INBOX, "legacy", {"readAt": datetime(2020, 1, 1)}),
+            (TARGET, TARGET, QUARANTINE, "both", None),
+            (TARGET, TARGET, INBOX, "kafka", {"eventKey": "evt:2"}),
+            (TARGET, TARGET, AUDIT, "kafka", {"action": "CREATE"}),
+        ]:
+            with self.subTest(writer=writer, db=db, name=name, key=key, change=change):
+                frozen = deepcopy(base)
+                rows = frozen[db, name].rows
+                if change is None:
+                    del rows[key]
+                else:
+                    original = decode(rows[key]) if key in rows else {"_id": key}
+                    rows[key] = encode(dict(original, **change))
+                with self.assertRaises(ValueError):
+                    project(base, frozen, self.refs, writer)
+
+    def test_cutover_refuses_id_reuse_or_different_collection(self):
+        self.apply()
+        base = snapshot(self.client)
+        with self.assertRaises(ValueError):
+            reconcile(base, ({self.user, 11}, {10, 12}))
+        for field, value in [("uuid", "changed"), ("indexes", {})]:
+            frozen = deepcopy(base)
+            setattr(frozen[TARGET, INBOX], field, value)
+            with self.assertRaises(ValueError):
+                project(base, frozen, self.refs, TARGET)
 
     def test_roundtrip_raw_bson_partial_target_and_repeat(self):
         self.target[INBOX].insert_one(self.active)
