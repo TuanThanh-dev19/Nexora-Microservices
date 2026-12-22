@@ -13,7 +13,7 @@ from uuid import uuid4
 from bson import Int64, ObjectId
 
 from run_gateway import ENVIRONMENT, GATEWAY, ROOT, SERVICES, sql, start, stop, wait_for_services
-from verify_notification_migration import MONOLITH, ROLES, compare, request
+from verify_notification_migration import MONOLITH, ROLES, compare_session, request
 from notification_drill_storage import checkpoint, restore_clone, sync_clone
 from migrate_notifications import baseline_mongo, baseline_references, compose
 from notification_cutover import reconcile
@@ -65,17 +65,33 @@ def inbox(path="", headers=None, method="GET", statuses=(200,)):
             require(response.status in statuses, f"Unexpected success on {method}")
             return json.load(response)
     except HTTPError as error:
-        error.close()
-        require(error.code in statuses, f"Unexpected HTTP {error.code} on {method}")
-        return error.code
+        with error:
+            require(error.code in statuses, f"Unexpected HTTP {error.code} on {method}")
+            if error.code == 503:
+                require(error.headers.get_content_type() == "application/problem+json", "Wrong error media type")
+                problem = json.load(error)
+                require(problem["status"] == 503 and problem["instance"] == "/api/v1/notifications" + path
+                        and problem["type"] == "https://nexora.app/problems/service-unavailable",
+                        "Wrong Gateway outage response")
+            return error.code
 
 
-def parity(values, expected):
-    results = [compare(role, values) for role in ROLES]
+def parity(sessions, expected):
+    results = [compare_session(role, headers) for role, (_, headers) in sessions.items()]
     totals = tuple(map(sum, zip(*results)))
     require(totals == (expected[INBOX], expected["unread"]), "Incomplete recipient coverage")
     inbox(statuses=(401,))
     print(f"Matched {len(results)} accounts, {totals[0]} notifications, {totals[1]} unread", flush=True)
+
+
+def verify_restart(sessions, values, expected):
+    # Prove both session continuity and independent login after replacing the Gateway.
+    parity(sessions, expected)
+    for role, (recipient, _) in sessions.items():
+        current, headers = login(role, values)
+        require(current == recipient, "Recipient changed after Gateway restart")
+        inbox("/unread-count", headers)
+    print(f"Verified {len(sessions)} fresh sessions", flush=True)
 
 
 def probe(client, recipient, *, paired=False):
@@ -109,9 +125,10 @@ def exercise(stack, client, uris, base, refs, directory):
     }
     wait_for_services(processes)
     print("A / monolith", flush=True)
-    parity(values, reconcile(base, refs))
-    recipient, owner = login("requester", values)
-    _, other = login("otherRequester", values)
+    sessions = {role: login(role, values) for role in ROLES}
+    parity(sessions, reconcile(base, refs))
+    recipient, owner = sessions["requester"]
+    _, other = sessions["otherRequester"]
     require(recipient in refs[0], "Missing recipient")
     require(snapshot(client) == base, "Startup or GET changed the clone")
     # Start with one matched fixture, then exercise a read and two source-only inserts.
@@ -127,14 +144,14 @@ def exercise(stack, client, uris, base, refs, directory):
     service = launch(stack, 8086, NOTIFICATION_MONGO_URI=uris[TARGET], SPRING_DATA_MONGODB_URI=uris[TARGET])
     gateway = launch(stack, 8080, NOTIFICATION_SERVICE_URL=SERVICE)
     wait_for_services({8086: service, 8080: gateway})
-    parity(values, reconcile(ready, refs))
+    verify_restart(sessions, values, reconcile(ready, refs))
     require(inbox(existing, owner, "PATCH") == first, "Forward read lost")
     second = mark(fresh, owner, other)
     changed = snapshot(client)
     require(changed[SOURCE, INBOX] == ready[SOURCE, INBOX] and changed[TARGET, INBOX] != ready[TARGET, INBOX],
             "PATCH reached the wrong store")
     stop(service)
-    errors = (500, 502, 503, 504)
+    errors = (503,)
     read_error = inbox(headers=owner, statuses=errors)
     write_error = inbox(outage, owner, "PATCH", errors)
     require(snapshot(client) == changed, "Outage triggered a fallback write")
@@ -145,7 +162,7 @@ def exercise(stack, client, uris, base, refs, directory):
     print("A / monolith restored", flush=True)
     gateway = launch(stack, 8080, NOTIFICATION_SERVICE_URL=MONOLITH)
     wait_for_services({8080: gateway})
-    parity(values, reconcile(back, refs))
+    verify_restart(sessions, values, reconcile(back, refs))
     require(inbox(fresh, owner, "PATCH") == second, "Rollback read lost")
     require(snapshot(client) == back, "Unexpected writes after rollback")
 
@@ -179,6 +196,10 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except HTTPError as error:
+        print(f"HTTP {error.code} during {'login' if error.url.endswith('/auth/login') else 'inbox checks'}",
+              file=sys.stderr)
+        sys.exit(1)
     except Exception as error:
         # Driver exceptions may contain credentials or document bodies.
         print(type(error).__name__, str(error) if type(error) in (AssertionError, ValueError, RuntimeError)

@@ -13,14 +13,27 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
-import org.springframework.stereotype.Component;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.client.ResourceAccessException;
 
-@Component
+@RestControllerAdvice
 public class GatewayProblemResponses implements AuthenticationEntryPoint, AccessDeniedHandler {
     private final ObjectMapper objectMapper;
 
     public GatewayProblemResponses(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+    }
+
+    // Map transport failures only. An upstream HTTP response retains its status and body.
+    @ExceptionHandler(ResourceAccessException.class)
+    public void unavailable(HttpServletRequest request, HttpServletResponse response,
+                            ResourceAccessException failure) throws IOException {
+        if (response.isCommitted()) {
+            throw failure;
+        }
+        write(request, response, HttpStatus.SERVICE_UNAVAILABLE, "service-unavailable",
+                "Service unavailable", "The requested service is temporarily unavailable.");
     }
 
     @Override

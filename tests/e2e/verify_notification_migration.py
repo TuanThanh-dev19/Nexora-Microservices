@@ -37,8 +37,10 @@ def request(url, headers, data=None):
 def compare(role, values):
     payload = {"email": values[role + "Email"], "password": values[role + "Password"]}
     login = request(GATEWAY + "/auth/login", {"Content-Type": "application/json"}, json.dumps(payload).encode())
-    headers = {"Authorization": "Bearer " + login["accessToken"]}
+    return compare_session(role, {"Authorization": "Bearer " + login["accessToken"]})
 
+
+def compare_session(role, headers):
     def check(path):
         old = request(MONOLITH + "/api/v1/notifications" + path, headers)
         new = request(GATEWAY + "/notifications" + path, headers)

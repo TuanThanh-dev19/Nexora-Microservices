@@ -68,6 +68,9 @@ class GatewayContractIntegrationTest {
                             headers.getFirst("Authorization"), headers.getFirst("X-Nexora-User-Id"),
                             exchange.getRequestBody().readAllBytes()));
                     Reply current = reply;
+                    if (current.status() == 0) {
+                        return; // Disconnect before sending HTTP headers.
+                    }
                     exchange.getResponseHeaders().set("Content-Type", current.type());
                     if (current.status() == 201) {
                         exchange.getResponseHeaders().set("Location", "/api/v1/tickets/42");
@@ -164,7 +167,7 @@ class GatewayContractIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {400, 401, 403, 404, 409, 413, 415, 422, 500})
+    @ValueSource(ints = {400, 401, 403, 404, 409, 413, 415, 422, 500, 502, 503, 504})
     void preservesUpstreamProblemDetails(int status) throws Exception {
         reply = new Reply(status, "application/problem+json",
                 ("{\"status\":" + status + ",\"fieldErrors\":{\"title\":\"required\"}}").getBytes(UTF_8));
@@ -172,6 +175,22 @@ class GatewayContractIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(status);
         assertThat(response.headers().firstValue("Content-Type").orElseThrow()).startsWith(reply.type());
         assertThat(response.body()).isEqualTo(reply.body());
+    }
+
+    @Test
+    void reportsUnavailableServiceWithoutLeakingDetailsOrFallingBack() throws Exception {
+        reply = new Reply(0, "", new byte[0]);
+        String path = "/api/v1/notifications/42/read";
+        var response = send(request(path + "?probe=private").header("Authorization", bearer)
+                .method("PATCH", HttpRequest.BodyPublishers.noBody()));
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(response.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/problem+json");
+        var problem = JSON.readTree(response.body());
+        assertThat(problem.required("type").asText()).isEqualTo("https://nexora.app/problems/service-unavailable");
+        assertThat(problem.required("status").asInt()).isEqualTo(503);
+        assertThat(problem.required("instance").asText()).isEqualTo(path);
+        assertThat(problem.toString()).doesNotContain("127.0.0.1", bearer, "private", "Exception");
+        assertThat(CALLS).extracting(Call::service).containsExactly("NOTIFICATION_SERVICE");
     }
 
     @Test
