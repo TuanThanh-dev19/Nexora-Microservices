@@ -28,7 +28,7 @@ jobs:
     env:
       RUN_SQLSERVER_IT: ${{ matrix.service == 'ticket-service' && 'true' || 'false' }}
       RUN_MONGODB_IT: ${{ (matrix.service == 'ticket-service' || matrix.service == 'notification-service') && 'true' || 'false' }}
-      RUN_KAFKA_IT: ${{ matrix.service == 'ticket-service' && 'true' || 'false' }}
+      RUN_KAFKA_IT: ${{ (matrix.service == 'ticket-service' || matrix.service == 'notification-service') && 'true' || 'false' }}
     strategy:
       matrix:
         service: [api-gateway, identity-service, catalog-service, ticket-service, notification-service]

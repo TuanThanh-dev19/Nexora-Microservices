@@ -46,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.events.enabled=false")
 @AutoConfigureMockMvc
 @Testcontainers
 @EnabledIfEnvironmentVariable(named = "RUN_MONGODB_IT", matches = "(?i)true")
