@@ -70,6 +70,61 @@ def storage(stack):
     )
 
 
+def kafka_storage(stack, ticket_env, notification_env):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    settings = dict(
+        CLUSTER_ID="MkU3OEVBNTcwNTJENDM2Qk", KAFKA_NODE_ID="1", KAFKA_PROCESS_ROLES="broker,controller",
+        KAFKA_LISTENERS="INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:29093",
+        KAFKA_ADVERTISED_LISTENERS=f"INTERNAL://127.0.0.1:29092,EXTERNAL://127.0.0.1:{port}",
+        KAFKA_LISTENER_SECURITY_PROTOCOL_MAP="INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT",
+        KAFKA_CONTROLLER_QUORUM_VOTERS="1@127.0.0.1:29093", KAFKA_CONTROLLER_LISTENER_NAMES="CONTROLLER",
+        KAFKA_INTER_BROKER_LISTENER_NAME="INTERNAL", KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR="1",
+        KAFKA_AUTO_CREATE_TOPICS_ENABLE="false", KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS="0")
+    broker = docker("run", "--rm", "-d", "-p", f"127.0.0.1:{port}:9092",
+                    *(arg for key in settings for arg in ("-e", key)), "confluentinc/cp-kafka:7.7.1",
+                    env={**os.environ, **settings})
+    stack.callback(docker, "stop", "-t", "5", broker)
+    topic = "e2e.ticket.events.v1"
+    for name in (topic, topic + ".dlt"):
+        docker("exec", broker, "kafka-topics", "--bootstrap-server", "127.0.0.1:29092", "--create",
+               "--topic", name, "--partitions", "3", "--replication-factor", "1",
+               stderr=subprocess.STDOUT, timeout=90)
+    common = dict(KAFKA_BOOTSTRAP_SERVERS=f"127.0.0.1:{port}", TICKET_OUTBOX_TOPIC=topic)
+    ticket_env.update(common, TICKET_OUTBOX_ENABLED="true", TICKET_OUTBOX_POLL_MS="250")
+    notification_env.update(common, NOTIFICATION_CONSUMER_ENABLED="true", NOTIFICATION_DLT_TOPIC=topic + ".dlt",
+                            NOTIFICATION_CONSUMER_GROUP="notification-e2e")
+
+
+def verify_delivery(cid, mongo, count, marker):
+    # Compare every outbox UUID, business key and recipient, excluding the synthetic route probe.
+    query = """
+        SET NOCOUNT ON;
+        SELECT CONCAT('EVENT:', LOWER(CONVERT(varchar(36),event_id)), '|', event_key, '|',
+            COALESCE(JSON_VALUE(payload_json,'$.technicianId'),JSON_VALUE(payload_json,'$.reporterId')))
+        FROM ticket_e2e.dbo.ticket_outbox WHERE status='PUBLISHED';
+    """
+    for _ in range(30):
+        events = sorted(line.strip()[6:] for line in sql(cid, query).splitlines() if line.startswith("EVENT:"))
+        if len(events) == count:
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError(f"Published {len(events)} of {count} events")
+    script = f"""
+        const rows = db.getSiblingDB("notification_e2e").notifications.find({{eventKey: {{$ne: "{marker}"}}}})
+        print(JSON.stringify(rows.toArray().map(d => [d._id, d.eventKey, String(d.recipientId)].join("|"))))
+    """
+    for _ in range(15):
+        docs = docker("exec", "-i", mongo, "mongosh", "--quiet", "--norc", "--file", "/dev/stdin", input=script)
+        if sorted(json.loads(docs)) == events:
+            print(f"Verified {count} published events and matching inbox documents")
+            return
+        time.sleep(1)
+    raise AssertionError("Outbox and notification inbox differ")
+
+
 def seed(cid, values, marker):
     category, form, location, tech, other = (int(values[k]) for k in (
         "categoryId", "formVersionId", "locationId", "technicianId", "ineligibleTechnicianId"))
@@ -259,7 +314,7 @@ def verify_target(values, marker, mongo):
     with urllib.request.urlopen(categories, timeout=15) as response:
         if [item["code"] for item in json.load(response)] != [marker]:
             raise RuntimeError("Gateway did not return the isolated Ticket fixture")
-    # Seed only the disposable Notification container. The Ticket publisher remains disabled.
+    # Probe the disposable Notification route before creating any tickets.
     recipient = int(session["user"]["id"])
     docker("exec", "-i", mongo, "mongosh", "--quiet", "--norc", "--file", "/dev/stdin", input=f"""
         db.getSiblingDB("notification_e2e").notifications.insertOne({{
@@ -285,6 +340,7 @@ def regression():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--browser", action="store_true", help="Also run the Playwright ticket workflow")
+    parser.add_argument("--kafka", action="store_true", help="Exercise real publication and delivery on disposable Kafka")
     options = parser.parse_args()
     values = {v["key"]: v["value"] for v in json.loads(ENVIRONMENT.read_text(encoding="utf-8-sig"))["values"]}
     ports = list(SERVICES)
@@ -297,7 +353,9 @@ def main():
         cid, ticket_env = storage(stack)
         mongo, port = container(stack, "mongo:8.0", 27017)
         notification_env = dict(NOTIFICATION_MONGO_URI=f"mongodb://127.0.0.1:{port}/notification_e2e",
-                                IDENTITY_SERVICE_URL="http://127.0.0.1:8083")
+                                IDENTITY_SERVICE_URL="http://127.0.0.1:8083", NOTIFICATION_CONSUMER_ENABLED="false")
+        if options.kafka:
+            kafka_storage(stack, ticket_env, notification_env)
         launch(stack, ticket_env, options.browser, notification_env)
         verify_openapi()
         marker = "E2E-" + secrets.token_hex(8)
@@ -306,16 +364,23 @@ def main():
         regression()
         if options.browser:
             subprocess.run(["node", "ticket-workflow.mjs"], cwd=Path(__file__).parent, check=True, timeout=180,
-                           env={**os.environ, "E2E_CATEGORY_CODE": marker})
+                           env={**os.environ, "E2E_CATEGORY_CODE": marker, "E2E_KAFKA": str(int(options.kafka))})
         count = 3 if options.browser else 2
         sql(cid, f"""
             USE ticket_e2e;
             IF (SELECT COUNT(*) FROM dbo.tickets WHERE ticket_status = 'CLOSED') <> {count}
                 OR (SELECT COUNT(*) FROM dbo.tickets) <> {count}
-                OR (SELECT COUNT(*) FROM dbo.ticket_outbox WHERE status = 'PENDING') <> {2 * count}
+                OR (SELECT COUNT(*) FROM dbo.ticket_outbox) <> {2 * count}
                 THROW 51000, 'Unexpected Ticket or outbox totals', 1;
         """)
-        print(f"Verified {count} closed tickets and {2 * count} pending outbox events")
+        if options.kafka:
+            verify_delivery(cid, mongo, 2 * count, marker)
+        else:
+            sql(cid, """
+                IF EXISTS (SELECT 1 FROM ticket_e2e.dbo.ticket_outbox WHERE status <> 'PENDING')
+                    THROW 51000, 'Unexpected publication while the publisher was disabled', 1;
+            """)
+            print(f"Verified {count} closed tickets and {2 * count} pending outbox events")
 
 
 if __name__ == "__main__":

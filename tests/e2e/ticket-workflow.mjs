@@ -80,6 +80,35 @@ async function verifyInbox(page) {
   console.log('Notification list, mark-read and unread count passed')
 }
 
+async function verifyKafkaInbox(page, ticketId, ticketNumber) {
+  const title = 'Phiếu ' + ticketNumber + ' đã được giải quyết'
+  for (let attempt = 0; attempt < 10; attempt++) {
+    await page.reload()
+    const [list] = await Promise.all([
+      expectResponse(page, 'GET', '/notifications'),
+      page.getByRole('button', { name: /^Thông báo \(\d+ chưa đọc\)$/ }).click(),
+    ])
+    const matches = (await list.json()).content.filter(item =>
+      item.ticketId === ticketId && item.type === 'TICKET_RESOLVED')
+    if (!matches.length) {
+      await page.waitForTimeout(500)
+      continue
+    }
+    assert.equal(matches.length, 1)
+    const [item] = matches
+    assert.equal(item.title, title)
+    assert.equal(item.read, false)
+    const [changed] = await Promise.all([
+      expectResponse(page, 'PATCH', '/notifications/' + item.id + '/read'),
+      button(page, title + ' - Chưa đọc').click(),
+    ])
+    assert.ok((await changed.json()).readAt)
+    console.log('Browser received and marked the Kafka resolution notification as read')
+    return
+  }
+  assert.fail('Missing Kafka resolution notification')
+}
+
 async function createTicket(page) {
   const [categories] = await Promise.all([
     expectResponse(page, 'GET', '/categories'),
@@ -162,7 +191,7 @@ async function report(page, number) {
 
 try {
   const requester = await login('requester')
-  await verifyInbox(requester)
+  if (process.env.E2E_KAFKA !== '1') await verifyInbox(requester)
   const { id, ticketNumber } = await createTicket(requester)
   const ticket = '/tickets/' + id
   const manager = await login('manager')
@@ -170,6 +199,7 @@ try {
   await repair(await login('technician'), ticket, ticketNumber)
   await closeTicket(requester, ticket)
   await report(manager, ticketNumber)
+  if (process.env.E2E_KAFKA === '1') await verifyKafkaInbox(requester, id, ticketNumber)
   assert.deepEqual(errors, [])
   console.log('Browser workflow passed, including attachments, dashboard and CSV')
 } finally {
