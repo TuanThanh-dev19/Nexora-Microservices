@@ -4,6 +4,8 @@ import java.time.OffsetDateTime;
 
 import com.nexora.ticket.entity.TicketStatus;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 public record TicketActionResultResponse(
         Long id,
         TicketStatus status,
@@ -22,8 +24,10 @@ public record TicketActionResultResponse(
             String overrideReason) {
     }
 
+    @Schema(name = "AssignmentTechnicianSummary")
     public record TechnicianSummary(Long technicianId, String fullName) {}
 
+    @Schema(name = "AssignmentUserSummary")
     public record UserSummary(Long id, String fullName) {
     }
 }

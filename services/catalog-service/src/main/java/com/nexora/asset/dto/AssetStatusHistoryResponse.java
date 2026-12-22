@@ -5,6 +5,8 @@ import java.time.OffsetDateTime;
 import com.nexora.asset.entity.AssetStatus;
 import com.nexora.asset.entity.AssetStatusHistory;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+
 public record AssetStatusHistoryResponse(
         Long id,
         Long assetId,
@@ -15,6 +17,7 @@ public record AssetStatusHistoryResponse(
         Long ticketId,
         OffsetDateTime changedAt
 ) {
+    @Schema(name = "AssetHistoryUserReference")
     public record UserReference(Long id, String fullName, String email) {}
 
     public static AssetStatusHistoryResponse from(AssetStatusHistory history, com.nexora.identity.IdentityClient.UserIdentity actor) {
