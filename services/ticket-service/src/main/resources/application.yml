@@ -1,4 +1,8 @@
 spring:
+  task:
+    scheduling:
+      pool:
+        size: 2
   config:
     import:
       - optional:file:.env[.properties]
@@ -56,6 +60,9 @@ management:
         include: health,info
 
 app:
+  audit:
+    enabled: ${TICKET_AUDIT_PUBLISHER_ENABLED:false}
+    topic: ${TICKET_AUDIT_TOPIC:nexora.ticket.audit.v1}
   outbox:
     enabled: ${TICKET_OUTBOX_ENABLED:false}
     topic: ${TICKET_OUTBOX_TOPIC:nexora.ticket.events.v1}
