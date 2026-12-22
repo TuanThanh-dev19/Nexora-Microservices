@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.nexora.user.entity.AppUser;
+import com.nexora.user.entity.RoleCode;
 
 public interface AppUserRepository extends JpaRepository<AppUser, Long>, JpaSpecificationExecutor<AppUser> {
 
@@ -48,4 +49,12 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, JpaSpec
             """)
     List<AppUser> findAllByIdWithRoles(@Param("ids") Collection<Long> ids);
 
+    @Query("""
+            select distinct u from AppUser u
+            join u.roleAssignments matching
+            left join fetch u.roleAssignments assignment
+            left join fetch assignment.role
+            where matching.role.code = :role
+            """)
+    List<AppUser> findByRoleWithAllRoles(@Param("role") RoleCode role);
 }

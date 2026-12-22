@@ -71,7 +71,19 @@ public class TechnicianService {
             throw new AccessDeniedException("Only managers and admins can list technicians.");
 
         List<UserIdentity> technicianUsers = identity.technicians();
-        technicianUsers.forEach(user -> ensureProfile(user.id()));
+        if (!technicianUsers.isEmpty()) {
+            // One bound JSON array avoids a statement per technician and SQL Server's parameter limit.
+            String ids = technicianUsers.stream().map(user -> user.id().toString())
+                    .collect(Collectors.joining(",", "[", "]"));
+            jdbc.update("""
+                    INSERT INTO dbo.technician_profiles (technician_id)
+                    SELECT candidate.id FROM OPENJSON(?) WITH (id bigint '$') candidate
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM dbo.technician_profiles WITH (UPDLOCK, HOLDLOCK)
+                        WHERE technician_id = candidate.id
+                    )
+                    """, ids);
+        }
         Map<Long, UserIdentity> users = technicianUsers.stream()
                 .collect(Collectors.toMap(UserIdentity::id, Function.identity()));
         String search = query.query() == null ? null : query.query().toLowerCase(Locale.ROOT);

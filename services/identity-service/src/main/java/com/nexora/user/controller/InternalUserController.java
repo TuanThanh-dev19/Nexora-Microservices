@@ -13,6 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.nexora.user.entity.AppUser;
+import com.nexora.user.entity.RoleCode;
 import com.nexora.user.repository.AppUserRepository;
 
 import jakarta.validation.Valid;
@@ -42,10 +43,7 @@ public class InternalUserController {
     @GetMapping("/technicians")
     @Transactional(readOnly = true)
     public List<UserIdentity> technicians() {
-        List<Long> ids = users.findAll().stream().map(AppUser::getId).toList();
-        if (ids.isEmpty()) return List.of();
-        return users.findAllByIdWithRoles(ids).stream().map(UserIdentity::from)
-                .filter(user -> user.roles().contains("TECHNICIAN")).toList();
+        return users.findByRoleWithAllRoles(RoleCode.TECHNICIAN).stream().map(UserIdentity::from).toList();
     }
 
     @PostMapping("/resolve-batch")
