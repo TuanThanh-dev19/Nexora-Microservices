@@ -242,11 +242,15 @@ Kết quả local của NEX-011 gồm 134/134 test Ticket, trong đó có 7 ca t
 
 ### Notification Service ở giai đoạn 7
 
-[NEX-012](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/12) tách API danh sách, số chưa đọc và đánh dấu đã đọc sang [Notification Service](services/notification-service/README.md) chạy ở cổng 8086. Service xác minh tài khoản qua REST nội bộ với Identity. Database `nexora_notification` có tài khoản chỉ được cấp quyền trên database này. Chưa sao chép lịch sử và chưa chuyển route mặc định.
+[NEX-012](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/12) tách API danh sách, số chưa đọc và đánh dấu đã đọc sang [Notification Service](services/notification-service/README.md) chạy ở cổng 8086. Service xác minh tài khoản qua REST nội bộ với Identity. Database `nexora_notification` có tài khoản chỉ được cấp quyền trên database này. Gateway mặc định vẫn dùng monolith.
 
 - Chạy `mvn verify` với `RUN_MONGODB_IT=true` đạt 5 ca unit và 17 ca tích hợp MongoDB. Các tình huống gồm phân trang, quyền theo người nhận, lỗi Identity, yêu cầu đồng thời, ObjectId và khóa sự kiện duy nhất. Kiểm tra riêng qua Gateway trả 503 khi dừng Identity hoặc MongoDB thử nghiệm.
 - Script E2E hiện đối chiếu 62 thao tác OpenAPI của bốn service nghiệp vụ, giữ public health ở monolith. Bộ Postman đạt 59 request, 114 assertion. Chrome đã mở chuông thông báo, đọc bản ghi mẫu và xác nhận số chưa đọc giảm từ 1 xuống 0, sau đó hoàn tất luồng Ticket.
-- Dữ liệu thông báo thử nằm trong MongoDB tạm. Bước kế tiếp cần sao lưu, chuyển và đối chiếu `notifications` và `audit_events` trước khi cho phép consumer ghi dữ liệu và chuyển lưu lượng thật.
+- Dữ liệu thông báo thử của trình duyệt nằm trong MongoDB tạm.
+
+[NEX-013](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/13) đã [sao lưu, khôi phục thử và đối chiếu bản chụp local](infrastructure/mongodb/NOTIFICATION_MIGRATION.md). Trong 68 thông báo, 12 bản ghi hợp lệ đều chưa đọc. 56 bản ghi thiếu cả người nhận và ticket được lưu riêng, gồm một bản ghi phát sinh khi chạy lại kiểm thử SQL trước khi tách MongoDB thử nghiệm. Nguồn `audit_events` rỗng, đã tạo đủ 4 index ở đích và kiểm thử riêng với dữ liệu mẫu. Các phản hồi GET qua Gateway khớp monolith cho 6 tài khoản.
+
+Tiếp theo cần kiểm thử consumer Kafka với sự kiện trùng và thử lại sau lỗi, chốt phạm vi producer audit, đối soát dữ liệu phát sinh sau bản chụp rồi mới chuyển route. Khi có xung đột cần xử lý chênh lệch trạng thái đã đọc và kiểm tra các ID tái sử dụng trước khi nhận ghi ở đích.
 
 ## 6. Tiêu chí nghiệm thu tổng thể
 

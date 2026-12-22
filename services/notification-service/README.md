@@ -1,6 +1,6 @@
 # Notification Service
 
-Service Spring Boot độc lập cho hộp thông báo của người dùng Nexora. [NEX-012](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/12) triển khai ba API hiện có và MongoDB riêng ở giai đoạn 7. Chưa chuyển dữ liệu cũ, chưa nhận sự kiện Kafka và chưa thay đổi route mặc định của Gateway.
+Service Spring Boot độc lập cho hộp thông báo của người dùng Nexora. [NEX-012](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/12) triển khai ba API hiện có và MongoDB riêng ở giai đoạn 7. [NEX-013](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/13) chuyển bản chụp lịch sử local. Service chưa nhận sự kiện Kafka và Gateway mặc định vẫn chuyển yêu cầu về monolith.
 
 ## Kiến trúc và phạm vi dữ liệu
 
@@ -17,7 +17,7 @@ Mô hình trên áp dụng khi đặt `NOTIFICATION_SERVICE_URL` cho Gateway. Sp
 - `config` cấu hình JWT, CORS, OpenAPI, thời gian chờ MongoDB và lỗi xác thực. Gateway và service đều xác thực JWT.
 - `identity` gọi `GET /internal/v1/users/{id}` bằng khóa nội bộ, dùng ID lấy từ `sub`. Chỉ tài khoản ACTIVE với ID đúng mới được truy cập. Client dùng Spring RestClient, không chuyển tiếp khóa sang URL chuyển hướng.
 - `notification/controller` nhận request và trả DTO. `notification/service` kiểm tra phân trang và cập nhật trạng thái đã đọc. `notification/repository` chỉ cung cấp truy vấn theo người nhận. `common/exception` trả ProblemDetail.
-- MongoDB lưu collection `notifications`. Hai trường `recipientId` và `ticketId` là ID tham chiếu. Service không có phụ thuộc JPA, JDBC hoặc quyền đọc database của service khác. `audit_events` là phạm vi của đợt di chuyển dữ liệu sau.
+- API chỉ truy vấn `notifications`. Hai trường `recipientId` và `ticketId` là ID tham chiếu. Service không có phụ thuộc JPA, JDBC hoặc quyền đọc database của service khác. Cùng database có `audit_events` và `notifications_quarantine`. Không có endpoint công khai cho hai collection này. Tài khoản ứng dụng có quyền ở cấp database, việc cách ly hộp thư dựa trên collection mà repository truy vấn.
 
 | Trường | Ý nghĩa |
 |---|---|
@@ -27,7 +27,7 @@ Mô hình trên áp dụng khi đặt `NOTIFICATION_SERVICE_URL` cho Gateway. Sp
 | `title`, `message`, `createdAt` | Nội dung và thời điểm tạo |
 | `read`, `readAt` | Cờ tương thích và thời điểm đọc đầu tiên |
 
-Hai unique sparse index bảo vệ `eventKey` và `legacySqlId` khi có giá trị. Các truy vấn danh sách dùng index theo người nhận, thời gian tạo và ID, có thêm biến thể lọc theo `readAt`. Khi chuyển dữ liệu cũ cần đối chiếu kiểu BSON và các index, đặc biệt với giá trị null tường minh.
+Hai unique sparse index bảo vệ `eventKey` và `legacySqlId` trong từng collection, kể cả giá trị null tường minh. Các truy vấn danh sách dùng index theo người nhận, thời gian tạo và ID, có thêm biến thể lọc theo `readAt`. Xem [quy trình chuyển dữ liệu, khôi phục và đối soát](../../infrastructure/mongodb/NOTIFICATION_MIGRATION.md).
 
 ## Hợp đồng HTTP
 
