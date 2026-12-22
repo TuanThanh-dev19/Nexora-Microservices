@@ -5,6 +5,27 @@ spring:
       - optional:file:../../.env[.properties]
   application:
     name: notification-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      properties:
+        allow.auto.create.topics: false
+        isolation.level: read_committed
+    listener:
+      ack-mode: record
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 15000
   data:
     mongodb:
       uri: ${NOTIFICATION_MONGO_URI}
@@ -22,6 +43,11 @@ management:
         include: health,info
 
 app:
+  events:
+    enabled: ${NOTIFICATION_CONSUMER_ENABLED:false}
+    group: ${NOTIFICATION_CONSUMER_GROUP:nexora.notification.v1}
+    topic: ${TICKET_OUTBOX_TOPIC:nexora.ticket.events.v1}
+    dlt: ${NOTIFICATION_DLT_TOPIC:nexora.ticket.events.v1.notification.dlt}
   identity:
     url: ${IDENTITY_SERVICE_URL:http://localhost:8083}
   internal:
