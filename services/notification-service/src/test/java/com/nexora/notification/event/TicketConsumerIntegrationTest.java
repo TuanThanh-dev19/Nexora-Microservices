@@ -70,6 +70,9 @@ class TicketConsumerIntegrationTest {
     private static final String SOURCE = "ticket-events";
     private static final String DLT = "ticket-dlt";
     private static final String GROUP = "notification-it";
+    private static final String AUDIT = "ticket-audit";
+    private static final String AUDIT_DLT = "audit-dlt";
+    private static final String AUDIT_GROUP = "audit-it";
     private static final TopicPartition PARTITION = new TopicPartition(SOURCE, 0);
     private static final Duration WAIT = Duration.ofSeconds(30);
 
@@ -82,7 +85,8 @@ class TicketConsumerIntegrationTest {
     static class Topics {
         @Bean
         KafkaAdmin.NewTopics testTopics() {
-            return new KafkaAdmin.NewTopics(new NewTopic(SOURCE, 1, (short) 1), new NewTopic(DLT, 1, (short) 1));
+            return new KafkaAdmin.NewTopics(new NewTopic(SOURCE, 1, (short) 1), new NewTopic(DLT, 1, (short) 1),
+                    new NewTopic(AUDIT, 1, (short) 1), new NewTopic(AUDIT_DLT, 1, (short) 1));
         }
     }
 
@@ -96,6 +100,10 @@ class TicketConsumerIntegrationTest {
         registry.add("app.events.topic", () -> SOURCE);
         registry.add("app.events.dlt", () -> DLT);
         registry.add("app.events.group", () -> GROUP);
+        registry.add("app.audit.enabled", () -> true);
+        registry.add("app.audit.topic", () -> AUDIT);
+        registry.add("app.audit.group", () -> AUDIT_GROUP);
+        registry.add("app.audit.dlt", () -> AUDIT_DLT);
     }
 
     @Autowired MongoTemplate mongo;
@@ -104,6 +112,7 @@ class TicketConsumerIntegrationTest {
     @Autowired KafkaListenerEndpointRegistry registry;
     @MockitoSpyBean KafkaTemplate<byte[], byte[]> kafka;
     @MockitoSpyBean NotificationInbox inbox;
+    @MockitoSpyBean TicketAuditConsumer auditConsumer;
     private KafkaConsumer<byte[], byte[]> deadLetters;
     private Admin admin;
 
@@ -111,13 +120,14 @@ class TicketConsumerIntegrationTest {
     void reset() {
         mongo.getCollection("notifications").deleteMany(new Document());
         mongo.getCollection("notifications_quarantine").deleteMany(new Document());
+        mongo.getCollection("audit_events").deleteMany(new Document());
         admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()));
         deadLetters = new KafkaConsumer<>(Map.of("bootstrap.servers", KAFKA.getBootstrapServers(),
                 "enable.auto.commit", false), new ByteArrayDeserializer(), new ByteArrayDeserializer());
-        var partition = new TopicPartition(DLT, 0);
-        deadLetters.assign(List.of(partition));
-        deadLetters.seekToEnd(List.of(partition));
-        deadLetters.position(partition);
+        var partitions = List.of(new TopicPartition(DLT, 0), new TopicPartition(AUDIT_DLT, 0));
+        deadLetters.assign(partitions);
+        deadLetters.seekToEnd(partitions);
+        partitions.forEach(deadLetters::position);
     }
 
     @AfterEach
@@ -132,8 +142,150 @@ class TicketConsumerIntegrationTest {
     }
 
     private long position() throws Exception {
-        var offsets = admin.listConsumerGroupOffsets(GROUP).partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS);
-        return offsets.containsKey(PARTITION) ? offsets.get(PARTITION).offset() : 0;
+        return position(GROUP, PARTITION);
+    }
+
+    private long position(String group, TopicPartition partition) throws Exception {
+        var offsets = admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get(5, TimeUnit.SECONDS);
+        return offsets.containsKey(partition) ? offsets.get(partition).offset() : 0;
+    }
+
+    private long publishAudit(String event) throws Exception {
+        return kafka.send(AUDIT, KEY, event.getBytes(UTF_8)).get(15, TimeUnit.SECONDS).getRecordMetadata().offset();
+    }
+
+    private void auditCommitted(long offset) {
+        await().atMost(WAIT).until(() -> position(AUDIT_GROUP, new TopicPartition(AUDIT, 0)) == offset + 1);
+    }
+
+    @Test
+    void storesAllNineActionsAndReplaysWithoutChangingLegacyOrInbox() throws Exception {
+        var collection = mongo.getCollection("audit_events");
+        var legacy = new Document("_id", new ObjectId()).append("legacySqlId", 91L).append("reason", "legacy");
+        collection.insertOne(legacy);
+        var events = TicketAuditDecoderTest.valid().toList();
+        for (String event : events) publishAudit(event);
+        var container = registry.getListenerContainer("ticketAudit");
+        auditCommitted(publishAudit(events.getFirst()));
+        container.stop();
+        long last = -1;
+        try {
+            for (String event : events.reversed()) last = publishAudit(event);
+        } finally {
+            container.start();
+        }
+        auditCommitted(last);
+        assertThat(collection.countDocuments()).isEqualTo(10);
+        assertThat(collection.find(new Document("legacySqlId", 91L)).first()).isEqualTo(legacy);
+        for (String event : events) {
+            var expected = new TicketAuditDecoder(json).decode(KEY, event.getBytes(UTF_8));
+            assertThat(collection.find(new Document("_id", expected.get("_id"))).first()).isEqualTo(expected);
+        }
+        assertThat(collection.listIndexes().into(new java.util.ArrayList<>())).hasSize(4);
+        assertThat(mongo.getCollection("notifications").countDocuments()).isZero();
+        assertThat(deadLetters.poll(Duration.ofMillis(500)).isEmpty()).isTrue();
+    }
+
+    @Test
+    void conflictingUuidAndInvalidAuditUseOnlyTheAuditDlt() throws Exception {
+        var original = TicketAuditDecoderTest.valid().findFirst().orElseThrow();
+        auditCommitted(publishAudit(original));
+        var changed = original.replace("\"actorId\":3", "\"actorId\":6");
+        long offset = publishAudit(changed);
+        auditCommitted(offset);
+        var conflict = deadLetters.poll(Duration.ofSeconds(10)).iterator().next();
+        assertThat(conflict.topic()).isEqualTo(AUDIT_DLT);
+        assertThat(conflict.headers().lastHeader("reason").value()).isEqualTo("AUDIT_CONFLICT".getBytes(UTF_8));
+        assertThat(conflict.headers().lastHeader("source-offset").value())
+                .isEqualTo(Long.toString(offset).getBytes(UTF_8));
+        auditCommitted(publishAudit("{"));
+        var invalid = deadLetters.poll(Duration.ofSeconds(10)).iterator().next();
+        assertThat(invalid.topic()).isEqualTo(AUDIT_DLT);
+        assertThat(invalid.headers().lastHeader("source-topic").value()).isEqualTo(AUDIT.getBytes(UTF_8));
+        var collection = mongo.getCollection("audit_events");
+        assertThat(collection.countDocuments()).isOne();
+        assertThat(collection.find().first().getLong("actorId")).isEqualTo(3);
+    }
+
+    @Test
+    void retriesAuditAfterLostWriteAcknowledgement() throws Exception {
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw new DataAccessResourceFailureException("lost acknowledgement");
+        }).doCallRealMethod().when(auditConsumer).consume(any());
+        auditCommitted(publishAudit(TicketAuditDecoderTest.valid().findFirst().orElseThrow()));
+        verify(auditConsumer, times(2)).consume(any());
+        assertThat(mongo.getCollection("audit_events").countDocuments()).isOne();
+        assertThat(deadLetters.poll(Duration.ofMillis(500)).isEmpty()).isTrue();
+    }
+
+    @Test
+    void pausedMongoDoesNotAcknowledgeAnUnwrittenAudit() throws Exception {
+        var failed = new CountDownLatch(1);
+        doAnswer(call -> {
+            try {
+                return call.callRealMethod();
+            } catch (DataAccessException unavailable) {
+                failed.countDown();
+                throw unavailable;
+            }
+        }).when(auditConsumer).consume(any());
+        var docker = MONGO.getDockerClient();
+        var event = TicketAuditDecoderTest.valid().findFirst().orElseThrow();
+        docker.pauseContainerCmd(MONGO.getContainerId()).exec();
+        long offset;
+        try {
+            offset = publishAudit(event);
+            assertThat(failed.await(20, TimeUnit.SECONDS)).isTrue();
+            assertThat(position(AUDIT_GROUP, new TopicPartition(AUDIT, 0))).isEqualTo(offset);
+        } finally {
+            docker.unpauseContainerCmd(MONGO.getContainerId()).exec();
+        }
+        auditCommitted(offset);
+        assertThat(mongo.getCollection("audit_events").countDocuments()).isOne();
+    }
+
+    @Test
+    void exhaustedAuditRetriesPreserveOriginalBytesForReplay() throws Exception {
+        var unavailable = new DataAccessResourceFailureException("database unavailable");
+        doThrow(unavailable, unavailable, unavailable).doCallRealMethod().when(auditConsumer).consume(any());
+        var event = TicketAuditDecoderTest.valid().findFirst().orElseThrow();
+        auditCommitted(publishAudit(event));
+        verify(auditConsumer, times(3)).consume(any());
+        var failed = deadLetters.poll(Duration.ofSeconds(10)).iterator().next();
+        assertThat(failed.topic()).isEqualTo(AUDIT_DLT);
+        assertThat(failed.key()).isEqualTo(KEY);
+        assertThat(failed.value()).isEqualTo(event.getBytes(UTF_8));
+        assertThat(failed.headers().lastHeader("reason").value()).isEqualTo("DELIVERY_FAILED".getBytes(UTF_8));
+        assertThat(mongo.getCollection("audit_events").countDocuments()).isZero();
+        auditCommitted(publishAudit(new String(failed.value(), UTF_8)));
+        assertThat(mongo.getCollection("audit_events").countDocuments()).isOne();
+    }
+
+    @Test
+    void auditDltOutageHoldsOnlyItsOwnOffsetUntilRecovery() throws Exception {
+        var attempts = new AtomicInteger();
+        var blocked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            if (attempts.incrementAndGet() == 1) {
+                return CompletableFuture.failedFuture(new IllegalStateException("audit DLT unavailable"));
+            }
+            blocked.countDown();
+            if (!release.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("test timeout");
+            return call.callRealMethod();
+        }).when(kafka).send(argThat((ProducerRecord<byte[], byte[]> record) -> AUDIT_DLT.equals(record.topic())));
+        long offset = publishAudit("{");
+        try {
+            assertThat(blocked.await(15, TimeUnit.SECONDS)).isTrue();
+            assertThat(position(AUDIT_GROUP, new TopicPartition(AUDIT, 0))).isEqualTo(offset);
+            committed(publish(ASSIGNED));
+            assertThat(service.getUnreadCount(5)).isOne();
+        } finally {
+            release.countDown();
+        }
+        auditCommitted(offset);
+        assertThat(deadLetters.poll(Duration.ofSeconds(10)).iterator().next().topic()).isEqualTo(AUDIT_DLT);
     }
 
     private void committed(long offset) {
