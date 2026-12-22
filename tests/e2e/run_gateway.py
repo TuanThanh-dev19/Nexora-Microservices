@@ -145,15 +145,70 @@ def launch(stack, ticket_env, browser):
     wait_for_services(processes)
 
 
+def schema_ref(name):
+    return {"$ref": "#/components/schemas/" + name}
+
+
+def service_contract():
+    """Keep the monolith snapshot immutable. Correct only known documentation defects."""
+    spec = json.loads((ROOT / "tests/contracts/openapi-monolith.json").read_text(encoding="utf-8-sig"))
+    schemas = spec["components"]["schemas"]
+    string = {"type": "string"}
+    number = {"type": "integer", "format": "int64"}
+
+    def model(name, **properties):
+        schemas[name] = {"type": "object", "properties": properties}
+        return schema_ref(name)
+
+    # Nested records from separate controllers shared a simple class name in the monolith.
+    schemas["AssetStatusHistoryResponse"]["properties"]["changedBy"] = model(
+        "AssetHistoryUserReference", id=number, fullName=string, email=string)
+    assignment = schemas["CurrentAssignmentResponse"]["properties"]
+    assignment["assignedBy"] = model("AssignmentUserSummary", id=number, fullName=string)
+    assignment["technician"] = model("AssignmentTechnicianSummary", technicianId=number, fullName=string)
+
+    paths = spec["paths"]
+    image = paths["/api/v1/tickets/{ticketId}/attachments/{attachmentId}/content"]["get"]
+    image["parameters"] = [p for p in image["parameters"] if p["name"] != "parameters"]
+    date = {"type": "string", "format": "date"}
+    summary = model("TicketReportSummaryResponse", fromDate=date, toDate=date, timeZone=string,
+                    generatedAt={"type": "string", "format": "date-time"}, totalTickets=number,
+                    overdueTickets=number, statusCounts={"type": "object", "additionalProperties": number})
+    report = model("TicketReportResponse", summary=summary, tickets=schema_ref("PageResponseTicketSummaryResponse"))
+
+    def response(path, status, media_type, schema):
+        paths["/api/v1/" + path]["get"]["responses"][status] = {"content": {media_type: {"schema": schema}}}
+
+    response("reports/tickets", "200", "application/json", report)
+    response("reports/tickets/export", "200", "text/csv", {"type": "string", "format": "binary"})
+    for path in ("dashboard/summary", "reports/tickets", "reports/tickets/export"):
+        response(path, "503", "application/problem+json", schema_ref("ProblemDetail"))
+    return spec
+
+
+def schema_references(node):
+    if isinstance(node, list):
+        for item in node:
+            yield from schema_references(item)
+    elif isinstance(node, dict):
+        ref = node.get("$ref", "")
+        if ref.startswith("#/components/schemas/"):
+            yield ref.removeprefix("#/components/schemas/")
+        for child in node.values():
+            yield from schema_references(child)
+
+
 def verify_openapi():
     # Gateway /v3/api-docs is still served by the monolith. Read each upstream directly.
-    baseline = json.loads((ROOT / "tests/contracts/openapi-monolith.json").read_text(encoding="utf-8-sig"))
+    baseline = service_contract()
     expected = {(path, method): op for path, methods in baseline["paths"].items()
                 for method, op in methods.items() if not path.startswith(("/api/v1/notifications", "/api/v1/public/"))}
     remaining = set(expected)
     for port in (8083, 8084, 8085):
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/v3/api-docs", timeout=20) as response:
             spec = json.load(response)
+        if spec.get("security") != baseline.get("security"):
+            raise AssertionError(f"Global security differs for {SERVICES[port]}")
         for path, methods in spec["paths"].items():
             if not path.startswith("/api/v1/"):
                 continue
@@ -163,25 +218,25 @@ def verify_openapi():
                     raise AssertionError(f"Unexpected or duplicate operation {key}")
                 remaining.remove(key)
                 original = expected[key]
-                if original.get("requestBody") != op.get("requestBody"):
-                    raise AssertionError(f"Request body differs for {key}")
-                # Surface known documentation gaps separately from runtime assertions.
-                changes = []
-                if original.get("parameters") != op.get("parameters"):
-                    changes.append("parameters")
+                for field in ("security", "parameters", "requestBody"):
+                    if original.get(field) != op.get(field):
+                        raise AssertionError(f"{field} differs for {key}")
                 before, after = original["responses"], op["responses"]
-                if set(before) != set(after):
-                    changes.append("response codes")
-                if any(before[k].get("content") != after[k].get("content") for k in before.keys() & after.keys()):
-                    changes.append("response content")
-                if changes:
-                    print("OpenAPI difference:", method.upper(), path, ", ".join(changes))
+                if before.keys() != after.keys():
+                    raise AssertionError(f"Unexpected or missing status for {key}: {before.keys() ^ after.keys()}")
+                for status in before:
+                    for field in ("content", "headers"):
+                        if before[status].get(field) != after[status].get(field):
+                            raise AssertionError(f"Response {status} {field} differs for {key}")
         for name, schema in spec["components"]["schemas"].items():
             if baseline["components"]["schemas"].get(name) != schema:
-                print("OpenAPI schema difference:", SERVICES[port], name)
+                raise AssertionError(f"Schema differs for {SERVICES[port]}: {name}")
+        for name in schema_references(spec):
+            if name not in spec["components"]["schemas"]:
+                raise AssertionError(f"Missing schema in {SERVICES[port]}: {name}")
     if remaining:
         raise AssertionError(f"Missing operations: {sorted(remaining)}")
-    print(f"Verified {len(expected)} upstream operations and request body declarations")
+    print(f"Verified {len(expected)} upstream OpenAPI contracts")
 
 
 def verify_target(values, marker):
