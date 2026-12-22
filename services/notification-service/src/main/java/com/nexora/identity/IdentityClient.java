@@ -1,11 +1,7 @@
 package com.nexora.identity;
 
-import java.net.http.HttpClient;
-import java.time.Duration;
-
+import com.nexora.common.InternalRest;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatusCode;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
@@ -19,15 +15,7 @@ public class IdentityClient {
 
     public IdentityClient(@Value("${app.identity.url}") String url,
                           @Value("${app.internal.service-key}") String serviceKey) {
-        if (serviceKey.isBlank() || serviceKey.length() < 32) {
-            throw new IllegalArgumentException("INTERNAL_SERVICE_KEY must contain at least 32 characters");
-        }
-        var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
-                .followRedirects(HttpClient.Redirect.NEVER).build();
-        var factory = new JdkClientHttpRequestFactory(http);
-        factory.setReadTimeout(Duration.ofSeconds(3));
-        client = RestClient.builder().baseUrl(url).requestFactory(factory)
-                .defaultHeader("X-Nexora-Service-Key", serviceKey).build();
+        this.client = InternalRest.create(url, serviceKey);
     }
 
     // A signed JWT identifies the caller. Identity remains the authority on account status.
@@ -43,8 +31,7 @@ public class IdentityClient {
         UserState current;
         try {
             current = client.get().uri("/internal/v1/users/{id}", subject)
-                    .retrieve().onStatus(HttpStatusCode::is3xxRedirection,
-                            (request, response) -> { throw new IdentityUnavailableException(); })
+                    .retrieve()
                     .body(UserState.class);
         } catch (HttpClientErrorException.NotFound missing) {
             throw new BadCredentialsException("Unknown account");

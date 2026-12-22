@@ -1,16 +1,15 @@
 package com.nexora.identity;
 
-import java.time.Duration;
 import java.util.List;
 
+import com.nexora.common.InternalRest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatusCode;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
-import org.springframework.web.client.ResourceAccessException;
 
 @Component
 public class IdentityClient {
@@ -19,26 +18,25 @@ public class IdentityClient {
 
     public IdentityClient(@Value("${app.identity.url}") String url,
             @Value("${app.internal.service-key}") String serviceKey) {
-        SimpleClientHttpRequestFactory requests = new SimpleClientHttpRequestFactory();
-        requests.setConnectTimeout(Duration.ofSeconds(2));
-        requests.setReadTimeout(Duration.ofSeconds(3));
-        client = RestClient.builder().baseUrl(url).requestFactory(requests)
-                .defaultHeader("X-Nexora-Service-Key", serviceKey).build();
+        this.client = InternalRest.create(url, serviceKey);
     }
 
     public UserIdentity get(long id) {
         try {
-            return client.get().uri("/internal/v1/users/{id}", id).retrieve().body(UserIdentity.class);
+            UserIdentity user = client.get().uri("/internal/v1/users/{id}", id).retrieve().body(UserIdentity.class);
+            if (!valid(user) || user.id() != id) throw new IdentityUnavailableException(null);
+            return user;
         } catch (RestClientResponseException response) {
             if (response.getStatusCode().value() == 404) return null;
             throw new IdentityUnavailableException(response.getStatusCode());
-        } catch (ResourceAccessException connection) {
+        } catch (RestClientException failure) {
             throw new IdentityUnavailableException(null);
         }
     }
 
     public List<UserIdentity> resolveBatch(List<Long> ids) {
         if (ids.isEmpty()) return List.of();
+        ids = ids.stream().distinct().toList();
         if (ids.size() > 200) {
             java.util.ArrayList<UserIdentity> all = new java.util.ArrayList<>();
             for (int from = 0; from < ids.size(); from += 200) {
@@ -50,12 +48,28 @@ public class IdentityClient {
             List<UserIdentity> result = client.post().uri("/internal/v1/users/resolve-batch")
                     .body(new BatchRequest(ids)).retrieve()
                     .body(new ParameterizedTypeReference<List<UserIdentity>>() {});
-            return result == null ? List.of() : result;
+            return checked(result, java.util.Set.copyOf(ids));
         } catch (RestClientResponseException response) {
             throw new IdentityUnavailableException(response.getStatusCode());
-        } catch (ResourceAccessException connection) {
+        } catch (RestClientException failure) {
             throw new IdentityUnavailableException(null);
         }
+    }
+
+    private static boolean valid(UserIdentity user) {
+        return user != null && user.id() != null && user.id() > 0 && user.status() != null
+                && user.roles() != null && user.roles().stream().noneMatch(role -> role == null || role.isBlank());
+    }
+
+    private static List<UserIdentity> checked(List<UserIdentity> rows, java.util.Set<Long> requested) {
+        if (rows == null) throw new IdentityUnavailableException(null);
+        var seen = new java.util.HashSet<Long>();
+        for (var row : rows) {
+            if (!valid(row) || !seen.add(row.id()) || (requested != null && !requested.contains(row.id()))) {
+                throw new IdentityUnavailableException(null);
+            }
+        }
+        return rows;
     }
 
     public record BatchRequest(List<Long> ids) {}

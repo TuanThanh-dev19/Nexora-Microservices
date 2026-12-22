@@ -1,13 +1,12 @@
 package com.nexora.catalog;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
 
+import com.nexora.common.InternalRest;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -21,11 +20,7 @@ public class CatalogClient {
 
     public CatalogClient(@Value("${app.catalog.url}") String url,
             @Value("${app.internal.service-key}") String serviceKey) {
-        SimpleClientHttpRequestFactory requests = new SimpleClientHttpRequestFactory();
-        requests.setConnectTimeout(Duration.ofSeconds(2));
-        requests.setReadTimeout(Duration.ofSeconds(3));
-        this.client = RestClient.builder().baseUrl(url).requestFactory(requests)
-                .defaultHeader("X-Nexora-Service-Key", serviceKey).build();
+        this.client = InternalRest.create(url, serviceKey);
     }
 
     public List<LocationReference> locations(List<Long> ids) {
@@ -55,7 +50,11 @@ public class CatalogClient {
             TicketReferences result = client.post().uri("/internal/v1/references/validate-ticket")
                     .body(new TicketReferenceRequest(locationId, assetId)).retrieve()
                     .body(TicketReferences.class);
-            if (result == null || result.location() == null) throw new CatalogUnavailableException();
+            if (result == null || result.location() == null || !locationId.equals(result.location().id())
+                    || (assetId == null ? result.asset() != null
+                            : result.asset() == null || !assetId.equals(result.asset().id()))) {
+                throw new CatalogUnavailableException();
+            }
             return result;
         } catch (RestClientResponseException exception) {
             if (exception.getStatusCode().value() == 404) {
@@ -78,9 +77,18 @@ public class CatalogClient {
                     .body(new BatchRequest(locationIds, assetIds)).retrieve().body(ReferenceBatch.class);
             if (result == null || result.locations() == null || result.assets() == null)
                 throw new CatalogUnavailableException();
+            checkIds(result.locations(), locationIds, LocationReference::id);
+            checkIds(result.assets(), assetIds, AssetReference::id);
             return result;
         } catch (RestClientException exception) {
             throw new CatalogUnavailableException();
+        }
+    }
+
+    private static <T> void checkIds(List<T> rows, List<Long> requested, java.util.function.Function<T, Long> id) {
+        var remaining = new HashSet<>(requested);
+        for (T row : rows) {
+            if (row == null || !remaining.remove(id.apply(row))) throw new CatalogUnavailableException();
         }
     }
 

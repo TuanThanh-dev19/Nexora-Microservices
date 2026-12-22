@@ -49,15 +49,17 @@ public class CurrentIdentityFilter extends OncePerRequestFilter {
                     .map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
             SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt.getToken(), roles));
             request.setAttribute(CURRENT_USER, user);
-            chain.doFilter(request, response);
         } catch (NumberFormatException invalidSubject) {
             problem(request, response, HttpStatus.UNAUTHORIZED, ProblemTypes.UNAUTHENTICATED,
                     "Authentication required", "Authentication is required to access this resource.");
+            return;
         } catch (IdentityClient.IdentityUnavailableException unavailable) {
             problem(request, response, HttpStatus.SERVICE_UNAVAILABLE,
                     java.net.URI.create("https://nexora.app/problems/dependency-unavailable"),
                     "Dependency unavailable", "Identity service is temporarily unavailable.");
+            return;
         }
+        chain.doFilter(request, response);
     }
 
     private void problem(HttpServletRequest request, HttpServletResponse response, HttpStatus status,

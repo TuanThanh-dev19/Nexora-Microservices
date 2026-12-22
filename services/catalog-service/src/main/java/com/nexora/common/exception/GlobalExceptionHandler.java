@@ -41,6 +41,13 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(com.nexora.identity.IdentityClient.IdentityUnavailableException.class)
+    ProblemDetail identityUnavailable(HttpServletRequest request) {
+        return ApiProblemDetails.create(HttpStatus.SERVICE_UNAVAILABLE,
+                java.net.URI.create("https://nexora.app/problems/dependency-unavailable"),
+                "Dependency unavailable", "Identity service is temporarily unavailable.", request);
+    }
+
     @ExceptionHandler(ResourceNotFoundException.class)
     ProblemDetail handleNotFound(ResourceNotFoundException exception, HttpServletRequest request) {
         return ApiProblemDetails.create(HttpStatus.NOT_FOUND, ProblemTypes.RESOURCE_NOT_FOUND,
