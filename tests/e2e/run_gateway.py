@@ -99,6 +99,7 @@ def kafka_storage(stack, ticket_env, notification_env):
     notification_env.update(common, NOTIFICATION_CONSUMER_ENABLED="true", NOTIFICATION_DLT_TOPIC=topic + ".dlt",
                             AUDIT_CONSUMER_ENABLED="true", AUDIT_DLT_TOPIC=audit + ".dlt", AUDIT_CONSUMER_GROUP="audit-e2e",
                             NOTIFICATION_CONSUMER_GROUP="notification-e2e")
+    return broker
 
 
 def verify_delivery(cid, mongo, count, marker):
@@ -251,6 +252,7 @@ def launch(stack, ticket_env, browser, notification_env):
         ], dict(VITE_API_BASE_URL="/api/v1", VITE_TICKET_WORKFLOW_MOCK="false", VITE_ADMIN_USER_MOCK="false",
                 VITE_DASHBOARD_MOCK="false", VITE_TECHNICIAN_MOCK="false"))
     wait_for_services(processes)
+    return processes
 
 
 def schema_ref(name):
@@ -406,8 +408,8 @@ def main():
                                 IDENTITY_SERVICE_URL="http://127.0.0.1:8083", NOTIFICATION_CONSUMER_ENABLED="false",
                                 AUDIT_CONSUMER_ENABLED="false")
         if options.kafka:
-            kafka_storage(stack, ticket_env, notification_env)
-        launch(stack, ticket_env, options.browser, notification_env)
+            broker = kafka_storage(stack, ticket_env, notification_env)
+        processes = launch(stack, ticket_env, options.browser, notification_env)
         verify_openapi()
         marker = "E2E-" + secrets.token_hex(8)
         seed(cid, values, marker)
@@ -425,6 +427,8 @@ def main():
                 """)
             subprocess.run(["node", "ticket-workflow.mjs"], cwd=Path(__file__).parent, check=True, timeout=180,
                            env={**os.environ, "E2E_CATEGORY_CODE": marker, "E2E_KAFKA": str(int(options.kafka))})
+        # Close ingress after all clients have finished. Keep publishers and consumers draining.
+        stop(processes[8080])
         count = 3 if options.browser else 2
         sql(cid, f"""
             USE ticket_e2e;
@@ -442,6 +446,10 @@ def main():
             """)
             print(f"Verified {count} closed tickets and {2 * count} pending outbox events")
         verify_audit(cid, mongo, options.kafka, options.browser)
+        if options.kafka:
+            from check_delivery_window import channels, check_window
+            check_window(lambda statement: sql(cid, "USE ticket_e2e; " + statement),
+                         broker, channels(notification_env))
 
 
 if __name__ == "__main__":
