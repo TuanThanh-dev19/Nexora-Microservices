@@ -2,6 +2,8 @@
 
 Service Spring Boot độc lập cho hộp thông báo của người dùng Nexora. [NEX-012](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/12) triển khai ba API hiện có và MongoDB riêng ở giai đoạn 7. [NEX-013](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/13) chuyển bản chụp lịch sử local. [NEX-014](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/14) bổ sung consumer Kafka có thể bật theo môi trường. Gateway mặc định vẫn chuyển yêu cầu về monolith.
 
+Xem [quy trình đối soát và diễn tập chuyển Gateway](CUTOVER.md) để kiểm tra backup, thay đổi trạng thái đã đọc và rollback trên bản sao cô lập trước khi đổi route thật.
+
 ## Kiến trúc và phạm vi dữ liệu
 
 ```mermaid
