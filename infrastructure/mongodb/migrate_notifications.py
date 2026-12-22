@@ -180,6 +180,35 @@ def rollback(client, directory):
     return {"rollback_verified": True}
 
 
+def compose(*command):
+    return subprocess.check_output(["docker", "compose", "--env-file", str(ENV), "-p", "nexora-baseline",
+                                    *command], cwd=ROOT, text=True).strip()
+
+
+def baseline_mongo():
+    mongo = compose("ps", "-q", "mongodb")
+    require(bool(mongo), "Start baseline MongoDB")
+    port = int(compose("port", "mongodb", "27017").splitlines()[0].rsplit(":", 1)[1])
+
+    def setting(name):
+        return execute(mongo, ["printenv", "MONGO_INITDB_" + name], stdout=subprocess.PIPE).decode().rstrip("\r\n")
+
+    require(setting("DATABASE") == SOURCE, "Unexpected source database")
+    return MongoClient("127.0.0.1", port, username=setting("ROOT_USERNAME"), password=setting("ROOT_PASSWORD"),
+                       authSource="admin", directConnection=True, serverSelectionTimeoutMS=5000)
+
+
+def baseline_references():
+    sql = compose("ps", "-q", "sqlserver")
+    require(bool(sql), "Start baseline SQL Server")
+
+    def references():
+        def shared(database, table):
+            return set(map(int, manifest(sql, database, table))) & set(map(int, manifest(sql, SOURCE, table)))
+        return shared("nexora_identity", "app_users"), shared("nexora_ticket", "tickets")
+    return references
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("rehearse", "apply", "verify", "rollback"))
@@ -191,31 +220,11 @@ def main():
     if args.mode in ("apply", "rollback") and not args.offline:
         parser.error("Stop writers first and confirm with --offline")
 
-    def compose(*command):
-        return subprocess.check_output(["docker", "compose", "--env-file", str(ENV), "-p", "nexora-baseline",
-                                        *command], cwd=ROOT, text=True).strip()
-
-    mongo = compose("ps", "-q", "mongodb")
-    require(bool(mongo), "Start baseline MongoDB")
-    port = int(compose("port", "mongodb", "27017").splitlines()[0].rsplit(":", 1)[1])
-
-    def setting(name):
-        return execute(mongo, ["printenv", "MONGO_INITDB_" + name], stdout=subprocess.PIPE).decode().rstrip("\r\n")
-
-    require(setting("DATABASE") == SOURCE, "Unexpected source database")
-    with MongoClient("127.0.0.1", port, username=setting("ROOT_USERNAME"), password=setting("ROOT_PASSWORD"),
-                     authSource="admin", directConnection=True, serverSelectionTimeoutMS=5000) as client:
+    with baseline_mongo() as client:
         if args.mode == "rollback":
             print(rollback(client, args.backup))
             return
-        sql = compose("ps", "-q", "sqlserver")
-        require(bool(sql), "Start baseline SQL Server")
-
-        def references():
-            def shared(database, table):
-                return set(map(int, manifest(sql, database, table))) & set(map(int, manifest(sql, SOURCE, table)))
-            return shared("nexora_identity", "app_users"), shared("nexora_ticket", "tickets")
-
+        references = baseline_references()
         directory = None
         if args.mode != "verify":
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
