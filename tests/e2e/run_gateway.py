@@ -13,6 +13,8 @@ import urllib.request
 from contextlib import ExitStack
 from pathlib import Path
 
+from internal_contracts import verify_internal, verify_outages, verify_technicians
+
 ROOT = Path(__file__).resolve().parents[2]
 POSTMAN = ROOT / "tests/postman"
 ENVIRONMENT = POSTMAN / "local.postman_environment.json"
@@ -177,8 +179,8 @@ def verify_audit(cid, mongo, kafka, browser):
 
 
 def seed(cid, values, marker):
-    category, form, location, tech, other = (int(values[k]) for k in (
-        "categoryId", "formVersionId", "locationId", "technicianId", "ineligibleTechnicianId"))
+    category, form, other = (int(values[k]) for k in (
+        "categoryId", "formVersionId", "ineligibleTechnicianId"))
     sql(cid, f"""
         USE ticket_e2e;
         SET QUOTED_IDENTIFIER ON;
@@ -191,8 +193,7 @@ def seed(cid, values, marker):
         SET IDENTITY_INSERT dbo.category_form_versions OFF;
         INSERT dbo.field_definitions(form_version_id,field_key,label,field_type,required,display_order)
         VALUES ({form},'impact_scope','Impact scope','TEXTAREA',1,1);
-        INSERT dbo.technician_profiles(technician_id,available) VALUES ({tech},1),({other},0);
-        INSERT dbo.technician_service_areas(technician_id,location_id) VALUES ({tech},{location});
+        INSERT dbo.technician_profiles(technician_id,available) VALUES ({other},0);
     """)
 
 
@@ -232,27 +233,37 @@ def wait_for_services(processes):
     raise TimeoutError(f"Not ready: {pending}")
 
 
-def launch(stack, ticket_env, browser, notification_env):
+def launch(stack, ticket_env, browser, notification_env, key):
     gateway_env = dict(IDENTITY_SERVICE_URL="http://127.0.0.1:8083",
                        CATALOG_SERVICE_URL="http://127.0.0.1:8084",
                        TICKET_SERVICE_URL="http://127.0.0.1:8085",
                        NOTIFICATION_SERVICE_URL="http://127.0.0.1:8086",
                        MONOLITH_URL="http://127.0.0.1:8081")
     processes = {}
-    for port, directory in SERVICES.items():
+    def launch_service(port):
+        directory = SERVICES[port]
         jar, = (ROOT / directory / "target").glob("*.jar")
         command = ["java", "-Djava.net.preferIPv4Stack=true", "-Xmx260m", "-XX:ActiveProcessorCount=2",
                    "-jar", str(jar), "--server.address=127.0.0.1", f"--server.port={port}",
                    "--app.bootstrap.admin.enabled=false", "--logging.level.root=WARN"]
         env = {8080: gateway_env, 8085: ticket_env, 8086: notification_env}.get(port, {})
+        if port in (8083, 8084, 8085, 8086):
+            env = dict(env, INTERNAL_SERVICE_KEY=key)
         processes[port] = start(stack, directory, command, env)
+
+    for port in SERVICES:
+        launch_service(port)
     if browser:
         processes[5173] = start(stack, "frontend", [
             "node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5173", "--strictPort"
         ], dict(VITE_API_BASE_URL="/api/v1", VITE_TICKET_WORKFLOW_MOCK="false", VITE_ADMIN_USER_MOCK="false",
                 VITE_DASHBOARD_MOCK="false", VITE_TECHNICIAN_MOCK="false"))
     wait_for_services(processes)
-    return processes
+    def restart_catalog():
+        launch_service(8084)
+        wait_for_services({8084: processes[8084]})
+
+    return processes, restart_catalog
 
 
 def schema_ref(name):
@@ -354,7 +365,7 @@ def verify_openapi():
     print(f"Verified {len(expected)} upstream OpenAPI contracts")
 
 
-def verify_target(values, marker, mongo):
+def verify_target(values, marker, mongo, key):
     # Refuse to submit tickets if the Gateway still points to the local monolith.
     credentials = {"email": values["requesterEmail"], "password": values["requesterPassword"]}
     login = urllib.request.Request(GATEWAY + "/auth/login", data=json.dumps(credentials).encode(),
@@ -380,6 +391,7 @@ def verify_target(values, marker, mongo):
     with urllib.request.urlopen(inbox, timeout=15) as response:
         if [doc["eventKey"] for doc in json.load(response)["content"]] != [marker]:
             raise RuntimeError("Gateway did not return the isolated Notification fixture")
+    return verify_internal(key, session, int(values["locationId"]))
 
 
 def regression():
@@ -409,11 +421,18 @@ def main():
                                 AUDIT_CONSUMER_ENABLED="false")
         if options.kafka:
             broker = kafka_storage(stack, ticket_env, notification_env)
-        processes = launch(stack, ticket_env, options.browser, notification_env)
+        key = secrets.token_urlsafe(32)
+        processes, restart_catalog = launch(stack, ticket_env, options.browser, notification_env, key)
         verify_openapi()
         marker = "E2E-" + secrets.token_hex(8)
         seed(cid, values, marker)
-        verify_target(values, marker, mongo)
+        auth = verify_target(values, marker, mongo, key)
+        verify_technicians(values)
+        sql(cid, f"""
+            USE ticket_e2e;
+            INSERT dbo.technician_service_areas(technician_id,location_id)
+            VALUES ({int(values["technicianId"])},{int(values["locationId"])});
+        """)
         regression()
         if options.browser:
             if options.kafka:
@@ -427,6 +446,7 @@ def main():
                 """)
             subprocess.run(["node", "ticket-workflow.mjs"], cwd=Path(__file__).parent, check=True, timeout=180,
                            env={**os.environ, "E2E_CATEGORY_CODE": marker, "E2E_KAFKA": str(int(options.kafka))})
+        verify_outages(auth, processes, stop, restart_catalog)
         # Close ingress after all clients have finished. Keep publishers and consumers draining.
         stop(processes[8080])
         count = 3 if options.browser else 2

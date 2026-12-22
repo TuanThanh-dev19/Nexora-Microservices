@@ -1,6 +1,8 @@
 # Nexora
 
-Nexora là hệ thống báo cáo sự cố và điều phối bảo trì trong campus, xây dựng cho môn **SBA301 – Integrate Single Page Application with Spring Boot**.
+Nexora là hệ thống báo cáo sự cố và điều phối bảo trì trong campus. Dự án đang chuyển ứng dụng SBA301 sang kiến trúc microservices cho **MSS301 – Microservice with Spring Cloud**.
+
+Xem [tiến độ migration](MICROSERVICES_MIGRATION_PLAN.md) và [hướng dẫn chạy kiểm thử các microservice](services/INTERNAL_REST.md). Phần hướng dẫn bên dưới mô tả ứng dụng monolith gốc. Docker Compose hiện tại cung cấp hạ tầng dữ liệu.
 
 Người báo tạo phiếu theo biểu mẫu động; quản lý tiếp nhận và phân công; kỹ thuật viên ghi nhật ký, tải ảnh kết quả và hoàn tất xử lý; người báo đối chiếu rồi đóng phiếu.
 
