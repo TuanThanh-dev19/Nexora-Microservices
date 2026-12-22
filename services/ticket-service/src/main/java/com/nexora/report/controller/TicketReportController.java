@@ -53,6 +53,8 @@ public class TicketReportController {
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
+    @ApiResponse(responseCode = "200", description = "Ticket summary and paginated details",
+            content = @Content(mediaType = "application/json", schema = @Schema(implementation = TicketReportResponse.class)))
     @Operation(summary = "Generate Ticket period report", description = "Manager and Admin only. fromDate and toDate "
             + "are required (Asia/Bangkok, maximum 92 days inclusive). Optional filters: locationId, priority. "
             + "Returns aggregate summary over the entire filtered scope and paginated ticket details sorted by createdAt DESC, id ASC.")
@@ -69,6 +71,8 @@ public class TicketReportController {
     }
 
     @GetMapping(value = "/export", produces = "text/csv; charset=UTF-8")
+    @ApiResponse(responseCode = "200", description = "UTF-8 CSV download",
+            content = @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
     @Operation(summary = "Export Ticket period report to CSV", description = "Manager and Admin only. fromDate and toDate "
             + "are required (Asia/Bangkok, maximum 92 days inclusive). Optional filters: locationId, priority. "
             + "Exports all matching tickets (maximum 10,000) with UTF-8 BOM, formula deactivation, and timezone-aware filename.")
