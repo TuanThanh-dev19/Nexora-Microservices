@@ -63,6 +63,7 @@ def storage(stack):
                       "encrypt=true;trustServerCertificate=true",
         TICKET_DB_USERNAME="sa", TICKET_DB_PASSWORD=password,
         TICKET_MONGO_URI=f"mongodb://127.0.0.1:{mongo_port}/ticket_e2e",
+        TICKET_OUTBOX_ENABLED="false",
         TICKET_FILE_STORAGE_ROOT=stack.enter_context(tempfile.TemporaryDirectory()),
         IDENTITY_SERVICE_URL="http://127.0.0.1:8083", CATALOG_INTERNAL_URL="http://127.0.0.1:8084",
     )

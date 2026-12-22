@@ -5,6 +5,17 @@ spring:
       - optional:file:../../.env[.properties]
   application:
     name: ticket-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 15000
   data:
     mongodb:
       uri: ${TICKET_MONGO_URI}
@@ -45,6 +56,11 @@ management:
         include: health,info
 
 app:
+  outbox:
+    enabled: ${TICKET_OUTBOX_ENABLED:false}
+    topic: ${TICKET_OUTBOX_TOPIC:nexora.ticket.events.v1}
+    poll-ms: ${TICKET_OUTBOX_POLL_MS:1000}
+    warn-backlog: ${TICKET_OUTBOX_WARN_BACKLOG:100}
   file-storage:
     root: ${TICKET_FILE_STORAGE_ROOT:../../.data/uploads}
   catalog:

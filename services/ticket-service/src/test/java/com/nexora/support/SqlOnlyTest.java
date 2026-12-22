@@ -13,10 +13,10 @@ import com.nexora.ticket.repository.TicketCommentRepository;
 /** Prevent SQL integration tests from connecting to a developer's MongoDB instance. */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
-@TestPropertySource(properties = "spring.autoconfigure.exclude="
+@TestPropertySource(properties = {"app.outbox.enabled=false", "spring.autoconfigure.exclude="
         + "org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration,"
         + "org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration,"
-        + "org.springframework.boot.autoconfigure.data.mongo.MongoRepositoriesAutoConfiguration")
+        + "org.springframework.boot.autoconfigure.data.mongo.MongoRepositoriesAutoConfiguration"})
 @MockitoBean(types = TicketCommentRepository.class)
 public @interface SqlOnlyTest {
 }
