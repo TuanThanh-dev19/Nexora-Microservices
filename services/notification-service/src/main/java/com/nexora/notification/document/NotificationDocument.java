@@ -37,6 +37,21 @@ public class NotificationDocument {
     private Instant readAt;
     private Instant createdAt;
 
+    public static NotificationDocument fromEvent(String eventId, String eventKey, long recipientId,
+            long ticketId, NotificationType type, String title, String message, Instant createdAt) {
+        var document = new NotificationDocument();
+        document.id = eventId;
+        document.eventKey = eventKey;
+        document.recipientId = recipientId;
+        document.ticketId = ticketId;
+        document.type = type;
+        document.notificationType = type.name();
+        document.title = title;
+        document.message = message;
+        document.createdAt = createdAt;
+        return document;
+    }
+
     public String getId() { return id; }
     public Long getLegacySqlId() { return legacySqlId; }
     public String getEventKey() { return eventKey; }
