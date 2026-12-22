@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,6 +41,9 @@ import com.nexora.support.SqlOnlyTest;
 import com.nexora.ticket.entity.ResolutionOutcome;
 import com.nexora.ticket.entity.Ticket;
 import com.nexora.ticket.entity.TicketAssignment;
+import com.nexora.ticket.entity.TicketAction;
+import com.nexora.ticket.entity.TicketStatus;
+import com.nexora.ticket.service.TicketAuditWriter;
 import com.nexora.ticket.service.TicketOutboxWriter;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,6 +62,7 @@ class TicketOutboxKafkaIntegrationTest {
     @Container
     static final ConfluentKafkaContainer KAFKA = new ConfluentKafkaContainer("confluentinc/cp-kafka:7.7.1");
     static final String TOPIC = "ticket-events";
+    static final String AUDIT = "ticket-audit";
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -69,10 +74,14 @@ class TicketOutboxKafkaIntegrationTest {
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
         registry.add("app.outbox.enabled", () -> true);
         registry.add("app.outbox.topic", () -> TOPIC);
+        registry.add("app.audit.enabled", () -> true);
+        registry.add("app.audit.topic", () -> AUDIT);
         registry.add("app.outbox.poll-ms", () -> 3600000); // Drive each tick explicitly.
     }
 
-    @Autowired TicketOutboxConfiguration.Poller poller;
+    @Autowired @Qualifier("ticketPoller") TicketOutboxConfiguration.Poller poller;
+    @Autowired @Qualifier("auditPoller") TicketOutboxConfiguration.Poller auditPoller;
+    @Autowired TicketAuditWriter audit;
     @Autowired TicketOutboxPublisher publisher;
     @Autowired TicketOutboxStore store;
     @Autowired TicketOutboxWriter writer;
@@ -85,10 +94,13 @@ class TicketOutboxKafkaIntegrationTest {
     @BeforeEach
     void setup() throws Exception {
         db.update("DELETE FROM dbo.ticket_outbox");
+        db.update("DELETE FROM dbo.ticket_audit_outbox");
         Map<String, Object> config = Map.of("bootstrap.servers", KAFKA.getBootstrapServers());
         try (Admin admin = Admin.create(config)) {
-            if (!admin.listTopics().names().get(10, TimeUnit.SECONDS).contains(TOPIC)) {
-                admin.createTopics(List.of(new NewTopic(TOPIC, 3, (short) 1))).all().get(10, TimeUnit.SECONDS);
+            for (String name : List.of(TOPIC, AUDIT)) {
+                if (!admin.listTopics().names().get(10, TimeUnit.SECONDS).contains(name)) {
+                    admin.createTopics(List.of(new NewTopic(name, 3, (short) 1))).all().get(10, TimeUnit.SECONDS);
+                }
             }
         }
         consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer());
@@ -141,6 +153,7 @@ class TicketOutboxKafkaIntegrationTest {
                        (NEWID(),'first','TICKET_ASSIGNED',1,1,'{"assignmentId":1}','2026-01-01','FAILED',2)
                 """);
         Flyway.configure().dataSource(source).load().migrate();
+        assertThat(TicketOutboxStore.audit(legacy).backlog()).isZero();
         legacy.update("""
                 INSERT dbo.ticket_outbox(event_id,event_key,event_type,aggregate_id,payload_version,payload_json)
                 VALUES (NEWID(),'third','TICKET_ASSIGNED',1,1,'{}')
@@ -186,6 +199,43 @@ class TicketOutboxKafkaIntegrationTest {
         });
         assertThat(publisher.publishNext()).isFalse();
         assertThat(consumer.poll(Duration.ofMillis(500)).isEmpty()).isTrue();
+    }
+
+    @Test
+    void auditRetryKeepsUuidAndDoesNotBlockNotificationsForTheSameTicket() throws Exception {
+        Ticket ticket = assign(45);
+        when(ticket.getStatus()).thenReturn(TicketStatus.UNDER_REVIEW);
+        transactions.executeWithoutResult(tx ->
+                audit.transition(ticket, 51, TicketAction.BEGIN_REVIEW, TicketStatus.SUBMITTED));
+        var auditStore = auditPoller.store();
+        String uuid = db.queryForObject("SELECT event_id FROM dbo.ticket_audit_outbox", String.class);
+        var factory = new DefaultKafkaProducerFactory<String, String>(
+                Map.of("bootstrap.servers", "127.0.0.1:1", "max.block.ms", 500),
+                new StringSerializer(), new StringSerializer());
+        try {
+            var offline = new TicketOutboxPublisher(auditStore,
+                    TicketOutboxConfiguration.ticketKafkaTemplate(factory), json, AUDIT);
+            assertThat(offline.publishNext()).isFalse();
+        } finally {
+            factory.destroy();
+        }
+        assertThat(db.queryForObject("SELECT status FROM dbo.ticket_audit_outbox", String.class)).isEqualTo("FAILED");
+        poller.poll();
+        assertThat(receive(1).getFirst().key()).isEqualTo("45");
+        assertThat(auditStore.backlog()).isOne();
+        var partitions = consumer.partitionsFor(AUDIT).stream()
+                .map(p -> new TopicPartition(AUDIT, p.partition())).toList();
+        consumer.assign(partitions);
+        consumer.endOffsets(partitions).forEach(consumer::seek);
+        db.update("UPDATE dbo.ticket_audit_outbox SET next_attempt_at=SYSUTCDATETIME()");
+        auditPoller.poll();
+        var sent = receive(1).getFirst();
+        assertThat(sent.key()).isEqualTo("45");
+        var event = json.readTree(sent.value());
+        assertThat(event.path("eventId").asText()).isEqualToIgnoringCase(uuid);
+        assertThat(event.at("/payload/action").asText()).isEqualTo("BEGIN_REVIEW");
+        assertThat(event.at("/payload/actorId").asLong()).isEqualTo(51);
+        assertThat(auditStore.backlog()).isZero();
     }
 
     @Test

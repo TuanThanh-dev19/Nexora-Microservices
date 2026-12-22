@@ -38,6 +38,8 @@ import com.nexora.identity.IdentityClient.UserIdentity;
 import com.nexora.support.SqlOnlyTest;
 import com.nexora.ticket.dto.request.AddWorkLogRequest;
 import com.nexora.ticket.dto.request.AssignTicketRequest;
+import com.nexora.ticket.dto.request.CloseTicketRequest;
+import com.nexora.ticket.dto.request.ReviewTicketRequest;
 import com.nexora.ticket.dto.request.CreateTicketRequest;
 import com.nexora.ticket.dto.request.ReassignTicketRequest;
 import com.nexora.ticket.dto.request.ResolveTicketRequest;
@@ -143,6 +145,7 @@ class TicketTransactionSqlServerIntegrationTest {
     }
 
     private void assignedOnce(long id) {
+        assertThat(audits(id)).containsExactly("ASSIGN");
         state(id, "ASSIGNED", 1);
         assertThat(db.queryForList("""
                 SELECT technician_id FROM dbo.ticket_assignments WHERE ticket_id=? AND ended_at IS NULL
@@ -154,6 +157,62 @@ class TicketTransactionSqlServerIntegrationTest {
     private List<String> history(long id) {
         return db.queryForList("SELECT transition_action FROM dbo.ticket_status_history WHERE ticket_id=? ORDER BY id",
                 String.class, id);
+    }
+
+    private List<String> audits(long id) {
+        return db.queryForList("""
+                SELECT JSON_VALUE(payload_json,'$.action') FROM dbo.ticket_audit_outbox
+                WHERE aggregate_id=? ORDER BY event_sequence
+                """, String.class, id);
+    }
+
+    @Test
+    void auditFollowsCommittedWorkflowWithoutCopyingFreeText() {
+        long id = submissions.create(actor(2), request(List.of()), List.of()).id();
+        technician(tech + 1);
+        var review = workflow.review(actor(3), id, new ReviewTicketRequest(0L));
+        var first = workflow.assign(actor(3), id, new AssignTicketRequest(review.version(), tech + 1));
+        var change = workflow.reassign(actor(3), id,
+                new ReassignTicketRequest(first.version(), tech, "private shift reason"));
+        var started = workflow.start(actor(tech), id, new StartTicketRequest(change.version()));
+        workflow.addWorkLog(actor(tech), id, new AddWorkLogRequest(started.version(), WorkLogType.REPAIR,
+                "private work log", OffsetDateTime.parse("2026-10-01T11:00:00Z"), null, 5));
+        var resolved = workflow.resolve(actor(tech), id,
+                new ResolveTicketRequest(started.version() + 1, ResolutionOutcome.FIXED, "private repair"));
+        workflow.close(actor(2), id, new CloseTicketRequest(resolved.version(), "private close"));
+        assertThat(audits(id)).containsExactly("SUBMIT", "BEGIN_REVIEW", "ASSIGN", "REASSIGN",
+                "START_WORK", "ADD_WORK_LOG", "RESOLVE", "CLOSE");
+        assertThat(events(id)).containsExactly("TICKET_ASSIGNED", "TICKET_RESOLVED");
+        assertThat(db.queryForList("""
+                SELECT CAST(JSON_VALUE(payload_json,'$.actorId') AS bigint) FROM dbo.ticket_audit_outbox
+                WHERE aggregate_id=? ORDER BY event_sequence
+                """, Long.class, id)).containsExactly(2L, 3L, 3L, 3L, tech, tech, tech, 2L);
+        assertThat(db.queryForList("SELECT payload_json FROM dbo.ticket_audit_outbox WHERE aggregate_id=?",
+                String.class, id)).allSatisfy(body -> assertThat(body)
+                .doesNotContain("private", "Router", "Offline", "storageKey", "token", "reason"));
+        assertThat(db.queryForObject("""
+                SELECT CONCAT(JSON_VALUE(payload_json,'$.before.technicianId'), ':',
+                              JSON_VALUE(payload_json,'$.after.technicianId'))
+                FROM dbo.ticket_audit_outbox WHERE aggregate_id=? AND JSON_VALUE(payload_json,'$.action')='REASSIGN'
+                """, String.class, id)).isEqualTo((tech + 1) + ":" + tech);
+    }
+
+    @Test
+    void auditFailureRollsBackAssignmentAndNotificationTogether() {
+        long id = reviewed();
+        db.execute("ALTER TABLE dbo.ticket_audit_outbox ADD CONSTRAINT reject_audit CHECK (aggregate_id <> " + id + ")");
+        try {
+            assertThatThrownBy(() -> assign(id, tech)).isInstanceOf(DataIntegrityViolationException.class)
+                    .hasStackTraceContaining("reject_audit");
+        } finally {
+            db.execute("ALTER TABLE dbo.ticket_audit_outbox DROP CONSTRAINT reject_audit");
+        }
+        state(id, "UNDER_REVIEW", 0);
+        assertThat(history(id)).isEmpty();
+        assertThat(events(id)).isEmpty();
+        assertThat(audits(id)).isEmpty();
+        assign(id, tech);
+        assignedOnce(id);
     }
 
     private List<String> events(long id) {
@@ -376,6 +435,7 @@ class TicketTransactionSqlServerIntegrationTest {
 
         state(id, "IN_PROGRESS", 3);
         assertThat(history(id)).containsExactly("ASSIGN", "START_WORK");
+        assertThat(audits(id)).containsExactly("ASSIGN", "START_WORK", "ADD_WORK_LOG");
         assertThat(events(id)).containsExactly("TICKET_ASSIGNED");
         assertThat(db.queryForMap("SELECT resolution_outcome,resolution_summary,resolved_at FROM dbo.tickets WHERE id=?", id))
                 .containsEntry("resolution_outcome", null).containsEntry("resolution_summary", null)
@@ -398,6 +458,7 @@ class TicketTransactionSqlServerIntegrationTest {
             long created = submissions.create(actor(2), request, List.of(image)).id();
             state(created, "SUBMITTED", 0);
             assertThat(history(created)).containsExactly("SUBMIT");
+            assertThat(audits(created)).containsExactly("SUBMIT");
             assertThat(db.queryForObject("SELECT COUNT(*) FROM dbo.ticket_field_values WHERE ticket_id=?",
                     Integer.class, created)).isOne();
             String key = db.queryForObject("SELECT storage_key FROM dbo.ticket_attachments WHERE ticket_id=?",
@@ -407,6 +468,7 @@ class TicketTransactionSqlServerIntegrationTest {
             return created;
         });
 
+        assertThat(audits(id)).isEmpty();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM dbo.tickets WHERE id=?", Integer.class, id)).isZero();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM dbo.ticket_field_values WHERE ticket_id=?", Integer.class, id))
                 .isZero();

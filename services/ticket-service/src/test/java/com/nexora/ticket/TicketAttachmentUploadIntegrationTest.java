@@ -125,6 +125,26 @@ class TicketAttachmentUploadIntegrationTest {
         return mvc.perform(request(METADATA, files).with(jwt().jwt(j -> j.subject(Long.toString(actor)))));
     }
 
+    private List<String> auditRows() {
+        return db.queryForList("SELECT payload_json FROM dbo.ticket_audit_outbox WHERE aggregate_id=?",
+                String.class, ticketId);
+    }
+
+    @Test
+    void rejectedAuditRemovesUploadedFilesAndAttachmentRows() throws Exception {
+        var previous = disk();
+        db.execute("ALTER TABLE dbo.ticket_audit_outbox ADD CONSTRAINT reject_upload_audit CHECK (aggregate_id <> "
+                + ticketId + ")");
+        try {
+            upload(5, image("first.png"), image("second.png")).andExpect(status().isInternalServerError());
+        } finally {
+            db.execute("ALTER TABLE dbo.ticket_audit_outbox DROP CONSTRAINT reject_upload_audit");
+        }
+        assertThat(disk()).isEqualTo(previous);
+        assertThat(keys()).isEmpty();
+        assertThat(auditRows()).isEmpty();
+    }
+
     private List<String> keys() {
         return db.queryForList("SELECT storage_key FROM dbo.ticket_attachments WHERE ticket_id=? ORDER BY id",
                 String.class, ticketId);
@@ -157,6 +177,14 @@ class TicketAttachmentUploadIntegrationTest {
                             .with(jwt().jwt(j -> j.subject("2"))))
                     .andExpect(status().isOk()).andExpect(content().bytes(i % 2 == 0 ? PNG : JPEG));
         }
+        assertThat(auditRows()).singleElement().satisfies(payload -> assertThat(payload)
+                .contains("UPLOAD_WORK_RESULT", "attachmentIds").doesNotContain(".png", ".jpg", "storageKey"));
+        assertThat(db.queryForObject("""
+                SELECT COUNT(*) FROM dbo.ticket_audit_outbox o
+                CROSS APPLY OPENJSON(o.payload_json,'$.after.attachmentIds') a
+                JOIN dbo.ticket_attachments t ON t.ticket_id=o.aggregate_id AND t.id=CAST(a.value AS bigint)
+                WHERE o.aggregate_id=?
+                """, Integer.class, ticketId)).isEqualTo(5);
         assertThat(db.queryForMap("SELECT version, ticket_status FROM dbo.tickets WHERE id=?", ticketId))
                 .containsEntry("version", 7L).containsEntry("ticket_status", "IN_PROGRESS");
     }
@@ -177,6 +205,7 @@ class TicketAttachmentUploadIntegrationTest {
         upload(5, image("a.png")).andExpect(status().isUnauthorized());
         when(identity.get(5)).thenThrow(new IdentityClient.IdentityUnavailableException(null));
         upload(5, image("a.png")).andExpect(status().isServiceUnavailable());
+        assertThat(auditRows()).isEmpty();
         verifyNoInteractions(storage);
     }
 
@@ -211,6 +240,7 @@ class TicketAttachmentUploadIntegrationTest {
         doThrow(new FileStorageException("Simulated disk failure", null)).when(storage)
                 .store(argThat(file -> "fail.jpg".equals(file.getOriginalFilename())));
         upload(5, image("second.png"), image("fail.jpg")).andExpect(status().isInternalServerError());
+        assertThat(auditRows()).hasSize(1);
         assertThat(keys()).isEqualTo(originalKeys);
         assertThat(disk()).isEqualTo(originalFiles);
     }
