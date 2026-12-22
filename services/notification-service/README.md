@@ -22,6 +22,7 @@ Mô hình trên áp dụng khi đặt `NOTIFICATION_SERVICE_URL` cho Gateway. Sp
 - `config` cấu hình JWT, CORS, OpenAPI, thời gian chờ MongoDB và lỗi xác thực. Gateway và service đều xác thực JWT.
 - `identity` gọi `GET /internal/v1/users/{id}` bằng khóa nội bộ, dùng ID lấy từ `sub`. Chỉ tài khoản ACTIVE với ID đúng mới được truy cập. Client dùng Spring RestClient, không chuyển tiếp khóa sang URL chuyển hướng.
 - `notification/event` nhận dữ liệu bất đồng bộ từ Ticket. Xem [hợp đồng sự kiện, cách vận hành và xử lý lỗi](KAFKA_CONSUMER.md).
+- [NEX-015](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/15) bổ sung [Audit Log cho 9 thao tác Ticket](AUDIT_SCOPE.md). Luồng này dùng topic, group, DLT và collection riêng. Việc tắt publisher không tắt ghi outbox trong SQL.
 - `notification/controller` nhận request và trả DTO. `notification/service` kiểm tra phân trang và cập nhật trạng thái đã đọc. `notification/repository` chỉ cung cấp truy vấn theo người nhận. `common/exception` trả ProblemDetail.
 - API chỉ truy vấn `notifications`. Hai trường `recipientId` và `ticketId` là ID tham chiếu. Service không có phụ thuộc JPA, JDBC hoặc quyền đọc database của service khác. Cùng database có `audit_events` và `notifications_quarantine`. Không có endpoint công khai cho hai collection này. Tài khoản ứng dụng có quyền ở cấp database, việc cách ly hộp thư dựa trên collection mà repository truy vấn.
 
@@ -97,4 +98,4 @@ python -B tests/e2e/run_gateway.py --browser
 
 Script tạo MongoDB tạm cho Notification, ghi một thông báo mẫu cho tài khoản người báo và kiểm tra Gateway trả đúng khóa mẫu. Chrome đăng nhập, mở chuông, đánh dấu đã đọc và kiểm tra số chưa đọc giảm từ 1 xuống 0 trước khi chạy luồng Ticket. Dữ liệu mẫu được tạo trực tiếp trong container riêng. Bài kiểm tra này chưa chứng minh việc phát thông báo từ Kafka.
 
-Để kiểm tra toàn bộ đường đi của sự kiện thật, chạy `python -B tests/e2e/run_gateway.py --kafka --browser`. Chế độ này tạo thêm broker tạm, bật publisher và consumer trong các tiến trình thử. Chrome kiểm tra thông báo giải quyết phiếu vừa tạo. Script so sánh từng sự kiện đã phát với MongoDB và loại trừ bản ghi mẫu dùng để kiểm tra route.
+Để kiểm tra toàn bộ đường đi của sự kiện thật, chạy `python -B tests/e2e/run_gateway.py --kafka --browser`. Chế độ này tạo thêm broker tạm, bật cả hai cặp publisher và consumer trong các tiến trình thử. Chrome kiểm tra thông báo giải quyết phiếu vừa tạo. Script so sánh từng sự kiện đã phát với MongoDB và loại trừ bản ghi mẫu dùng để kiểm tra route. Kiểm tra audit đối chiếu actor, hành động và ticket với SQL nghiệp vụ rồi so UUID, thứ tự, thời điểm và hai snapshot với MongoDB.

@@ -78,6 +78,6 @@ Pop-Location
 python -B tests/e2e/run_gateway.py --kafka --browser
 ```
 
-- Notification đạt 62 test, gồm 27 ca hợp đồng và cấu hình, 13 ca tích hợp Kafka với MongoDB, 22 ca API và nghiệp vụ hiện có. Kiểm tra phát lại sau restart listener, 12 luồng ghi đồng thời, ObjectId cũ, xung đột, cách ly, sai thứ tự, tạm dừng từng container, lỗi sau insert, hết lượt retry, DLT thất bại và phục hồi.
+- NEX-014 đạt 62 test, gồm 27 ca hợp đồng và cấu hình, 13 ca tích hợp Kafka với MongoDB, 22 ca API và nghiệp vụ hiện có. Kiểm tra phát lại sau restart listener, 12 luồng ghi đồng thời, ObjectId cũ, xung đột, cách ly, sai thứ tự, tạm dừng từng container, lỗi sau insert, hết lượt retry, DLT thất bại và phục hồi.
 - E2E dùng SQL Server, hai MongoDB và Kafka tạm với 3 partition. Kiểm tra 62 thao tác OpenAPI, 59 request Postman với 114 assertion, 3 ticket đóng và 6 thông báo khớp UUID, khóa nghiệp vụ, người nhận. Chrome đọc thông báo giải quyết phiếu qua Gateway.
-- Thử nghiệm một broker kiểm tra mất kết nối và phục hồi. Chưa kiểm chứng failover đa broker, mất dữ liệu do hết retention hoặc chuyển lưu lượng production. Luồng audit là công việc riêng.
+- Thử nghiệm một broker kiểm tra mất kết nối và phục hồi. Chưa kiểm chứng failover đa broker, mất dữ liệu do hết retention hoặc chuyển lưu lượng production. Xem [luồng audit NEX-015](AUDIT_SCOPE.md) để biết cấu hình và cách kiểm thử bổ sung.
