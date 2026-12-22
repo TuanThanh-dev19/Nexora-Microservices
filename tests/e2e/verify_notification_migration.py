@@ -20,7 +20,8 @@ def launch(stack):
         command = ["java", "-Djava.net.preferIPv4Stack=true", "-Xmx260m", "-XX:ActiveProcessorCount=2",
                    "-jar", str(jar), "--server.address=127.0.0.1", f"--server.port={port}",
                    "--app.bootstrap.admin.enabled=false", "--logging.level.root=WARN"]
-        env = dict(NOTIFICATION_CONSUMER_ENABLED="false", IDENTITY_SERVICE_URL="http://127.0.0.1:8083",
+        env = dict(NOTIFICATION_CONSUMER_ENABLED="false", AUDIT_CONSUMER_ENABLED="false",
+                   IDENTITY_SERVICE_URL="http://127.0.0.1:8083",
                    NOTIFICATION_SERVICE_URL="http://127.0.0.1:8086", MONOLITH_URL=MONOLITH)
         processes[port] = start(stack, directory, command, env)
     wait_for_services(processes)

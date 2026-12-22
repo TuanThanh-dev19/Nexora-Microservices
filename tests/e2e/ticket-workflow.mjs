@@ -137,8 +137,19 @@ async function assign(page, ticket) {
   await page.goto(ticket)
   assert.equal((await action(page, 'Bắt đầu xem xét', ticket + '/review')).status, 'UNDER_REVIEW')
   const assigned = await action(page, 'Phân công', ticket + '/assign', dialog =>
-    dialog.locator('input[name=candidate]:enabled').check())
+    dialog.locator('input[name=candidate]:enabled').first().check())
   assert.equal(assigned.status, 'ASSIGNED')
+  if (process.env.E2E_KAFKA === '1') {
+    const change = () => action(page, 'Đổi kỹ thuật viên', ticket + '/reassign', async dialog => {
+      await dialog.locator('input[name=candidate]:enabled').check()
+      await dialog.locator('#ticket-reassign-reason').fill('Shift change for audit verification')
+    })
+    let replacement = await change()
+    if (replacement.currentAssignment.technician.technicianId !== Number(data.technicianId)) {
+      replacement = await change()
+    }
+    assert.equal(replacement.currentAssignment.technician.technicianId, Number(data.technicianId))
+  }
 }
 
 async function repair(page, ticket, number) {

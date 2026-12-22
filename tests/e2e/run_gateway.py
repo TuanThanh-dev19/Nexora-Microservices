@@ -1,5 +1,6 @@
 """Run Gateway contract tests and the optional browser workflow on disposable Ticket storage."""
 import argparse
+from collections import Counter
 import json
 import os
 import secrets
@@ -40,7 +41,7 @@ def container(stack, image, port, *options, **env):
 def sql(cid, query):
     # sqlcmd reads the temporary container's own credential inside the container.
     return docker("exec", "-i", cid, "bash", "-c",
-                  '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -b -l 2',
+                  '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -b -l 2 -w 4096',
                   input=query + "\nGO\n", stderr=subprocess.STDOUT)
 
 
@@ -64,7 +65,7 @@ def storage(stack):
                       "encrypt=true;trustServerCertificate=true",
         TICKET_DB_USERNAME="sa", TICKET_DB_PASSWORD=password,
         TICKET_MONGO_URI=f"mongodb://127.0.0.1:{mongo_port}/ticket_e2e",
-        TICKET_OUTBOX_ENABLED="false",
+        TICKET_OUTBOX_ENABLED="false", TICKET_AUDIT_PUBLISHER_ENABLED="false",
         TICKET_FILE_STORAGE_ROOT=stack.enter_context(tempfile.TemporaryDirectory()),
         IDENTITY_SERVICE_URL="http://127.0.0.1:8083", CATALOG_INTERNAL_URL="http://127.0.0.1:8084",
     )
@@ -87,13 +88,16 @@ def kafka_storage(stack, ticket_env, notification_env):
                     env={**os.environ, **settings})
     stack.callback(docker, "stop", "-t", "5", broker)
     topic = "e2e.ticket.events.v1"
-    for name in (topic, topic + ".dlt"):
+    audit = "e2e.ticket.audit.v1"
+    for name in (topic, topic + ".dlt", audit, audit + ".dlt"):
         docker("exec", broker, "kafka-topics", "--bootstrap-server", "127.0.0.1:29092", "--create",
                "--topic", name, "--partitions", "3", "--replication-factor", "1",
                stderr=subprocess.STDOUT, timeout=90)
-    common = dict(KAFKA_BOOTSTRAP_SERVERS=f"127.0.0.1:{port}", TICKET_OUTBOX_TOPIC=topic)
-    ticket_env.update(common, TICKET_OUTBOX_ENABLED="true", TICKET_OUTBOX_POLL_MS="250")
+    common = dict(KAFKA_BOOTSTRAP_SERVERS=f"127.0.0.1:{port}", TICKET_OUTBOX_TOPIC=topic, TICKET_AUDIT_TOPIC=audit)
+    ticket_env.update(common, TICKET_OUTBOX_ENABLED="true", TICKET_AUDIT_PUBLISHER_ENABLED="true",
+                      TICKET_OUTBOX_POLL_MS="250")
     notification_env.update(common, NOTIFICATION_CONSUMER_ENABLED="true", NOTIFICATION_DLT_TOPIC=topic + ".dlt",
+                            AUDIT_CONSUMER_ENABLED="true", AUDIT_DLT_TOPIC=audit + ".dlt", AUDIT_CONSUMER_GROUP="audit-e2e",
                             NOTIFICATION_CONSUMER_GROUP="notification-e2e")
 
 
@@ -123,6 +127,52 @@ def verify_delivery(cid, mongo, count, marker):
             return
         time.sleep(1)
     raise AssertionError("Outbox and notification inbox differ")
+
+
+def verify_audit(cid, mongo, kafka, browser):
+    # These fixtures issue a single result upload per ticket with result files.
+    operations = sql(cid, """
+        USE ticket_e2e;
+        SET NOCOUNT ON;
+        SELECT CONCAT('OP:',ticket_id,'|',changed_by,'|',transition_action) FROM dbo.ticket_status_history
+        UNION ALL SELECT CONCAT('OP:',ticket_id,'|',technician_id,'|ADD_WORK_LOG') FROM dbo.work_logs
+        UNION ALL SELECT DISTINCT CONCAT('OP:',ticket_id,'|',uploaded_by,'|UPLOAD_WORK_RESULT')
+          FROM dbo.ticket_attachments WHERE attachment_type='WORK_RESULT';
+    """)
+    expected = Counter(line[3:].strip() for line in operations.splitlines() if line.startswith("OP:"))
+    if not expected or (browser and kafka and len({op.split("|")[-1] for op in expected}) != 9):
+        raise AssertionError("Missing Ticket actions in the SQL fixture")
+    query = """
+        SET NOCOUNT ON;
+        SELECT CAST(CONCAT('AUDIT:', LOWER(CONVERT(varchar(36),event_id)), '|', event_sequence, '|',
+            DATEDIFF_BIG(millisecond,'1970-01-01',created_at), '|',status,'|',payload_json) AS varchar(4000))
+        FROM ticket_e2e.dbo.ticket_audit_outbox;
+    """
+    for _ in range(30):
+        events = [line[6:].strip().split("|", 4) for line in sql(cid, query).splitlines() if line.startswith("AUDIT:")]
+        if len(events) == expected.total() and all(e[3] == ("PUBLISHED" if kafka else "PENDING") for e in events):
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError(f"Audit publication mismatch for {expected.total()} actions, {len(events)} outbox rows")
+    rows = [dict(json.loads(payload), _id=uid, sequence=int(seq), createdAt=int(at))
+            for uid, seq, at, _, payload in events]
+    if Counter(f"{r['targetId']}|{r['actorId']}|{r['action']}" for r in rows) != expected:
+        raise AssertionError("Audit target, actor or action differs from business data")
+    script = """
+        const docs = db.getSiblingDB("notification_e2e").audit_events.find().toArray()
+        print(JSON.stringify(EJSON.serialize(docs.map(d => ({...d, createdAt: d.createdAt.getTime()})),
+              {relaxed: true})))
+    """
+    for _ in range(15):
+        docs = json.loads(docker("exec", "-i", mongo, "mongosh", "--quiet", "--norc", "--file", "/dev/stdin",
+                                 input=script))
+        if sorted(docs, key=lambda d: d["_id"]) == sorted(rows if kafka else [], key=lambda d: d["_id"]):
+            print(f"Verified {len(rows)} audit rows, {len(docs)} MongoDB documents, "
+                  f"{len({op.split('|')[-1] for op in expected})} distinct actions")
+            return
+        time.sleep(1)
+    raise AssertionError(f"Audit snapshots differ between SQL ({len(rows)}) and MongoDB ({len(docs)})")
 
 
 def seed(cid, values, marker):
@@ -353,7 +403,8 @@ def main():
         cid, ticket_env = storage(stack)
         mongo, port = container(stack, "mongo:8.0", 27017)
         notification_env = dict(NOTIFICATION_MONGO_URI=f"mongodb://127.0.0.1:{port}/notification_e2e",
-                                IDENTITY_SERVICE_URL="http://127.0.0.1:8083", NOTIFICATION_CONSUMER_ENABLED="false")
+                                IDENTITY_SERVICE_URL="http://127.0.0.1:8083", NOTIFICATION_CONSUMER_ENABLED="false",
+                                AUDIT_CONSUMER_ENABLED="false")
         if options.kafka:
             kafka_storage(stack, ticket_env, notification_env)
         launch(stack, ticket_env, options.browser, notification_env)
@@ -363,6 +414,15 @@ def main():
         verify_target(values, marker, mongo)
         regression()
         if options.browser:
+            if options.kafka:
+                # Permit browser reassignment only after the Postman ineligible-technician checks.
+                other = int(values["ineligibleTechnicianId"])
+                location = int(values["locationId"])
+                sql(cid, f"""
+                    USE ticket_e2e;
+                    UPDATE dbo.technician_profiles SET available=1 WHERE technician_id={other};
+                    INSERT dbo.technician_service_areas(technician_id, location_id) VALUES ({other}, {location});
+                """)
             subprocess.run(["node", "ticket-workflow.mjs"], cwd=Path(__file__).parent, check=True, timeout=180,
                            env={**os.environ, "E2E_CATEGORY_CODE": marker, "E2E_KAFKA": str(int(options.kafka))})
         count = 3 if options.browser else 2
@@ -381,6 +441,7 @@ def main():
                     THROW 51000, 'Unexpected publication while the publisher was disabled', 1;
             """)
             print(f"Verified {count} closed tickets and {2 * count} pending outbox events")
+        verify_audit(cid, mongo, options.kafka, options.browser)
 
 
 if __name__ == "__main__":
