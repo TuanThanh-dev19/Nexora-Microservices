@@ -113,6 +113,32 @@ describe('UserListPage', () => {
     expect(screen.getByRole('heading', { name: 'Tạo tài khoản người dùng' })).toBeInTheDocument()
   })
 
+  it('clears credentials and privileged roles after a successful creation', async () => {
+    adminUserApi.list.mockResolvedValue(mockUsersData)
+    adminUserApi.create.mockResolvedValueOnce(mockUsersData.content[0])
+    renderPage()
+    const open = await screen.findByRole('button', { name: /Tạo người dùng/ })
+    fireEvent.click(open)
+    const field = (name) => document.getElementById('user-' + name)
+    const password = crypto.randomUUID()
+    for (const [key, value] of Object.entries({
+      fullName: 'Campus Manager', email: 'manager@example.test', password, confirmPassword: password,
+    })) {
+      fireEvent.change(field(key), { target: { value } })
+    }
+    fireEvent.click(screen.getByLabelText('Manager'))
+    fireEvent.click(screen.getByLabelText('Requester'))
+    fireEvent.click(document.getElementById('btn-create-user-submit'))
+    await waitFor(() => expect(adminUserApi.create).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(open)
+    expect(screen.getByLabelText('Manager')).not.toBeChecked()
+    expect(screen.getByLabelText('Requester')).toBeChecked()
+    for (const key of ['fullName', 'email', 'password', 'confirmPassword']) {
+      expect(field(key)).toHaveValue('')
+    }
+  })
+
   it('renders empty state when no users match filter', async () => {
     adminUserApi.list.mockResolvedValueOnce({
       content: [],
