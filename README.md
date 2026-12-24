@@ -2,7 +2,9 @@
 
 Nexora là hệ thống báo cáo sự cố và điều phối bảo trì trong campus. Dự án đang chuyển ứng dụng SBA301 sang kiến trúc microservices cho **MSS301 – Microservice with Spring Cloud**.
 
-Xem [tiến độ migration](MICROSERVICES_MIGRATION_PLAN.md) và [hướng dẫn chạy kiểm thử các microservice](services/INTERNAL_REST.md). Phần hướng dẫn bên dưới mô tả ứng dụng monolith gốc. Docker Compose hiện tại cung cấp hạ tầng dữ liệu.
+Để chạy các microservice, xem [hướng dẫn Docker Compose](infrastructure/docker/README.md) cho `compose.stack.yaml`. Môi trường này dùng dữ liệu riêng. File `compose.yaml` vẫn cung cấp hạ tầng cho baseline.
+
+Xem [tiến độ migration](MICROSERVICES_MIGRATION_PLAN.md) và [hướng dẫn kiểm thử liên service](services/INTERNAL_REST.md). Phần bên dưới mô tả ứng dụng monolith gốc.
 
 Người báo tạo phiếu theo biểu mẫu động; quản lý tiếp nhận và phân công; kỹ thuật viên ghi nhật ký, tải ảnh kết quả và hoàn tất xử lý; người báo đối chiếu rồi đóng phiếu.
 
