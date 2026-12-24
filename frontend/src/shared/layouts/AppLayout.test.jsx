@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { expect, it, vi } from 'vitest'
@@ -43,7 +43,7 @@ it('renders mixed-role navigation, current route, keyboard menu, account and log
   ).not.toHaveAttribute('aria-current')
   expect(screen.getByRole('button', { name: /thông báo/i })).toBeInTheDocument()
   const user = userEvent.setup()
-  const menu = screen.getByRole('button', { name: 'Quản lý' })
+  const menu = screen.getByRole('button', { name: 'Tài khoản Test Admin' })
   menu.focus()
   await user.keyboard('{Enter}')
   expect(screen.getByRole('link', { name: 'Người dùng' })).toHaveAttribute(
@@ -79,9 +79,12 @@ it('hides private navigation until session checking completes', () => {
 })
 
 it('announces the mobile menu state and collapses after selecting a page', async () => {
-  renderAppLayout({
-    user: { id: 2, fullName: 'Requester', roles: ['REQUESTER'] },
-  })
+  renderAppLayout(
+    {
+      user: { id: 2, fullName: 'Requester', roles: ['REQUESTER'] },
+    },
+    ['/tickets'],
+  )
   const user = userEvent.setup()
   const toggle = screen.getByRole('button', {
     name: 'Mở hoặc đóng điều hướng',
@@ -109,4 +112,21 @@ it('also collapses the anonymous menu when selecting login or the brand', async 
     await user.click(link)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
   }
+})
+
+it('preserves the selected menu item when the sidebar is collapsed', async () => {
+  renderAppLayout({ user: { fullName: 'Test Manager', roles: ['MANAGER'] } }, [
+    '/assets/71',
+  ])
+  const button = screen.getByRole('button', { name: 'Thu gọn thanh bên' })
+  await userEvent.setup().click(button)
+  expect(button).toHaveAttribute('aria-expanded', 'false')
+  const sidebar = within(screen.getByRole('navigation', { name: 'Menu chính' }))
+  expect(sidebar.getByRole('link', { name: 'Tài sản' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  expect(
+    screen.queryByRole('link', { name: 'Người dùng' }),
+  ).not.toBeInTheDocument()
 })
