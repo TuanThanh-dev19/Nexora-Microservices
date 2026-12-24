@@ -3,6 +3,7 @@
 @import './components.css';
 @import './layout.css';
 @import './public.css';
+@import './dashboard.css';
 
 a {
   text-underline-offset: 4px;

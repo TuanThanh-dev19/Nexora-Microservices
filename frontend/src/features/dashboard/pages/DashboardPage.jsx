@@ -4,8 +4,10 @@ import {
   FiCheckCircle,
   FiClock,
   FiInbox,
-  FiPieChart,
+  FiArrowUpRight,
 } from 'react-icons/fi'
+import { Link } from 'react-router'
+import { navigationForRoles } from '../../../shared/constants/navigation'
 import { ROLE_CODES } from '../../../shared/constants/roles'
 import { useAuth } from '../../auth/context/useAuth'
 import { MetricCard } from '../components/MetricCard'
@@ -55,6 +57,12 @@ function getScopeDescription(roles = []) {
 export function DashboardPage() {
   const { user } = useAuth()
   const summary = useDashboardSummary()
+  const links = navigationForRoles(user?.roles).filter(
+    (item) => item.path !== '/dashboard',
+  )
+  const primary = ['/tickets/new', '/my-work', '/reports/tickets', '/tickets']
+    .map((path) => links.find((item) => item.path === path))
+    .find(Boolean)
   const state = summary.isPending
     ? 'loading'
     : summary.isError
@@ -75,17 +83,18 @@ export function DashboardPage() {
             {getScopeDescription(user?.roles)}
           </p>
         </div>
-        <span className="page-heading-icon">
-          <FiPieChart aria-hidden="true" />
-        </span>
+        {primary && (
+          <Link className="btn btn-primary" to={primary.path}>
+            {primary.path === '/tickets/new' ? 'Báo cáo sự cố' : primary.label}
+            <FiArrowUpRight aria-hidden="true" />
+          </Link>
+        )}
       </div>
 
       {summary.isError && (
         <Alert variant="danger" role="alert">
           <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
-            <span>
-              Chưa tải được số liệu tổng quan. Vui lòng thử lại.
-            </span>
+            <span>Chưa tải được số liệu tổng quan. Vui lòng thử lại.</span>
             <Button
               variant="outline-danger"
               size="sm"
@@ -100,7 +109,7 @@ export function DashboardPage() {
 
       <Row className="g-3">
         {METRICS.map(({ label, field, icon, accent }) => (
-          <Col xs={12} sm={6} lg={3} key={field}>
+          <Col xs={12} sm={6} xl={3} key={field}>
             <MetricCard
               label={label}
               value={summary.data?.[field] ?? 0}
@@ -128,6 +137,19 @@ export function DashboardPage() {
           (Asia/Bangkok)
         </p>
       )}
+      <section className="quick-actions">
+        <h2>Truy cập nhanh</h2>
+        <div>
+          {links
+            .filter((item) => item !== primary)
+            .map((item) => (
+              <Link key={item.path} to={item.path}>
+                {item.label}
+                <FiArrowUpRight aria-hidden="true" />
+              </Link>
+            ))}
+        </div>
+      </section>
     </Container>
   )
 }
