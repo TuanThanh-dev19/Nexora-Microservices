@@ -1,0 +1,54 @@
+spring:
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../../.env[.properties]
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          routes:
+            - id: identity
+              order: -40
+              uri: ${IDENTITY_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/auth/**,/api/v1/admin/users,/api/v1/admin/users/**
+            - id: campus-catalog
+              order: -30
+              uri: ${CATALOG_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/locations,/api/v1/locations/**,/api/v1/admin/locations,/api/v1/admin/locations/**,/api/v1/equipment-types,/api/v1/admin/equipment-types,/api/v1/admin/equipment-types/**,/api/v1/assets,/api/v1/assets/**
+            - id: ticket-operations
+              order: -20
+              uri: ${TICKET_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/categories,/api/v1/categories/**,/api/v1/admin/categories,/api/v1/admin/categories/**,/api/v1/admin/form-versions/**,/api/v1/admin/skills,/api/v1/skills,/api/v1/sla-policies,/api/v1/technicians,/api/v1/technicians/**,/api/v1/tickets,/api/v1/tickets/**,/api/v1/dashboard/**,/api/v1/reports/tickets,/api/v1/reports/tickets/**
+            - id: notification
+              order: -10
+              uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/notifications,/api/v1/notifications/**
+            - id: monolith-compatibility
+              order: 100
+              uri: ${MONOLITH_URL:http://localhost:8081}
+              predicates:
+                - Path=${MONOLITH_PATHS:/api/v1/**,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html}
+
+server:
+  port: ${SERVER_PORT:8080}
+  tomcat:
+    max-swallow-size: 32MB
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  security:
+    jwt-secret: ${JWT_SECRET}

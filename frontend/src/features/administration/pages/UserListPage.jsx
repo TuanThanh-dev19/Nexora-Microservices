@@ -395,13 +395,15 @@ export function UserListPage() {
       </Card>
 
       {/* Create User Modal */}
-      <CreateUserModal
-        show={showCreateModal}
-        onHide={() => setShowCreateModal(false)}
-        onSubmit={(payload) => createMutation.mutate(payload)}
-        isPending={createMutation.isPending}
-        serverError={createMutation.error}
-      />
+      {showCreateModal && (
+        <CreateUserModal
+          show
+          onHide={() => setShowCreateModal(false)}
+          onSubmit={(payload) => createMutation.mutate(payload)}
+          isPending={createMutation.isPending}
+          serverError={createMutation.error}
+        />
+      )}
 
       {/* Status Modal */}
       {statusModalUser && (
