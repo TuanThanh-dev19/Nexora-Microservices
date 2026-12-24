@@ -34,7 +34,7 @@ spring:
               order: 100
               uri: ${MONOLITH_URL:http://localhost:8081}
               predicates:
-                - Path=/api/v1/**,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html
+                - Path=${MONOLITH_PATHS:/api/v1/**,/v3/api-docs/**,/swagger-ui/**,/swagger-ui.html}
 
 server:
   port: ${SERVER_PORT:8080}
