@@ -1,14 +1,6 @@
+import { DataTable } from '../../../shared/components/DataTable'
 import { useState } from 'react'
-import {
-  Alert,
-  Badge,
-  Button,
-  Col,
-  Form,
-  Row,
-  Stack,
-  Table,
-} from 'react-bootstrap'
+import { Alert, Badge, Button, Col, Form, Row, Stack } from 'react-bootstrap'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
 import {
@@ -185,7 +177,11 @@ export function TicketAssignmentDialog({
       ) : (
         candidates.data && (
           <>
-            <Table responsive hover className="align-middle ticket-table">
+            <DataTable
+              label="Ứng viên phân công"
+              hover
+              className="align-middle ticket-table"
+            >
               <thead>
                 <tr>
                   {[
@@ -273,7 +269,7 @@ export function TicketAssignmentDialog({
                   )
                 })}
               </tbody>
-            </Table>
+            </DataTable>
             {candidates.data.content.length === 0 && (
               <p>Không có ứng viên phù hợp.</p>
             )}

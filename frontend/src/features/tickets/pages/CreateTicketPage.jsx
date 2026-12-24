@@ -219,7 +219,7 @@ export function CreateTicketPage({
       </div>
     )
   return (
-    <Container className="page-container" style={{ maxWidth: 960 }}>
+    <Container className="page-container new-ticket">
       <Link to={backPath} className="back-link">
         ← Phiếu yêu cầu
       </Link>

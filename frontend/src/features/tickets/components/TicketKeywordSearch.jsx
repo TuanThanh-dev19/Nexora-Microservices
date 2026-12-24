@@ -6,7 +6,7 @@ export function TicketKeywordSearch({ keyword, onSearch }) {
   const invalid = value.trim().length > 200
   return (
     <Form
-      className="mb-3"
+      className="ticket-search"
       onSubmit={(event) => {
         event.preventDefault()
         if (!invalid) onSearch(value.trim())
