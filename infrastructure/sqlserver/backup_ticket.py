@@ -69,7 +69,7 @@ def backup():
     return folder
 
 
-def verify(folder):
+def verify(folder, *, check_restored=None):
     archive = folder / "nexora_ticket.bak"
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     if digest(archive) != manifest["sha256"]:
@@ -93,6 +93,8 @@ def verify(folder):
             RESTORE DATABASE [nexora_ticket] FROM DISK=N'/tmp/restore.bak' WITH CHECKSUM;
             DBCC CHECKDB('nexora_ticket') WITH NO_INFOMSGS;
             """)
+        if check_restored is not None:
+            check_restored(scratch)
         if counts(scratch) != manifest["counts"]:
             raise RuntimeError("Restored SQL table counts differ from the backup")
         print("Restore, CHECKDB and table counts verified:", len(manifest["counts"].splitlines()))
