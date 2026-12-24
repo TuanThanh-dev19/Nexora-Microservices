@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUN_SQLSERVER_IT: "true"
+      RUN_MONGODB_IT: "true"
+      RUN_MIGRATION_IT: "true"
     defaults:
       run:
         working-directory: backend
@@ -54,6 +56,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/notification-tools"
           "$RUNNER_TEMP/notification-tools/bin/python" -m pip install -r requirements-notification.txt
           "$RUNNER_TEMP/notification-tools/bin/python" -B test_notifications.py
+          "$RUNNER_TEMP/notification-tools/bin/python" -B ../../tests/e2e/test_baseline_checks.py
       - name: Verify outbox and Kafka cutover checks
         if: matrix.service == 'notification-service'
         run: python3 -B ../../tests/e2e/test_delivery_window.py
@@ -74,3 +77,26 @@ jobs:
       - run: npm run lint
       - run: npm run test
       - run: npm run build
+
+  compose-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_PARALLEL_LIMIT: "2"
+      E2E_BROWSER: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+      - run: npm ci --prefix tests/e2e
+      - name: Install the matching Chromium build
+        working-directory: tests/e2e
+        run: npx playwright install --with-deps chromium
+      - name: Exercise Gateway, Postman, browser workflow, outages and Kafka on fresh volumes
+        run: python -B -u tests/e2e/accept_stack.py
