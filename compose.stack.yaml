@@ -1,0 +1,264 @@
+name: nexora-stack
+
+x-web-origins: &webOrigins http://localhost:${WEB_PORT:-5173},http://127.0.0.1:${WEB_PORT:-5173}
+x-sql-image: &sql-image mcr.microsoft.com/mssql/server:2022-CU26-ubuntu-22.04
+x-kafka-image: &kafka-image confluentinc/cp-kafka:7.7.1
+
+services:
+  sqlserver:
+    image: *sql-image
+    # Keep the image's permission check and deliver shutdown directly to sqlservr.
+    # Provisioning runs in sql-init, not in the image's optional setup hook.
+    entrypoint: ["/bin/bash", "-ec", "/opt/mssql/bin/permissions_check.sh && exec /opt/mssql/bin/sqlservr"]
+    stop_signal: SIGINT
+    stop_grace_period: 90s
+    restart: unless-stopped
+    networks: [sql]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_MEMORY_LIMIT_MB: "1536"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Run create_env.py}
+    volumes: [sql_data:/var/opt/mssql]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          SQLCMDPASSWORD="$$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -C -b -S 127.0.0.1 -U sa -l 3
+          -Q "IF EXISTS (SELECT 1 FROM sys.databases WHERE state <> 0) THROW 51000, 'Recovering', 1;
+          DECLARE @sql nvarchar(max);
+          SELECT @sql=STRING_AGG('USE '+QUOTENAME(name)+'; SELECT 1;', ' ') FROM sys.databases WHERE database_id > 4;
+          IF @sql IS NOT NULL EXEC sp_executesql @sql;" >/dev/null
+      interval: 10s
+      timeout: 6s
+      retries: 25
+      start_period: 25s
+
+  sql-init:
+    image: *sql-image
+    networks: [sql]
+    depends_on:
+      sqlserver: {condition: service_healthy}
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Run create_env.py}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?Run create_env.py}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Run create_env.py}
+      TICKET_DB_PASSWORD: ${TICKET_DB_PASSWORD:?Run create_env.py}
+    volumes: [./infrastructure/docker/init-sql.sh:/init.sh:ro]
+    entrypoint: ["/bin/bash", "/init.sh"]
+
+  mongodb:
+    image: mongo:8.0
+    restart: unless-stopped
+    networks: [mongo]
+    command: [mongod, --wiredTigerCacheSizeGB, "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:?Run create_env.py}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Run create_env.py}
+    volumes: [mongo_data:/data/db, mongo_config:/data/configdb]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "mongodb", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 20s
+      timeout: 12s
+      retries: 15
+      start_period: 15s
+
+  mongo-init:
+    image: mongo:8.0
+    networks: [mongo]
+    depends_on:
+      mongodb: {condition: service_healthy}
+    environment:
+      MONGO_USERNAME: ${MONGO_USERNAME:?Run create_env.py}
+      MONGO_PASSWORD: ${MONGO_PASSWORD:?Run create_env.py}
+      TICKET_MONGO_PASSWORD: ${TICKET_MONGO_PASSWORD:?Run create_env.py}
+      NOTIFICATION_MONGO_PASSWORD: ${NOTIFICATION_MONGO_PASSWORD:?Run create_env.py}
+    volumes: [./infrastructure/docker/init-mongo.js:/init.js:ro]
+    entrypoint: [mongosh, --quiet, --norc, --host, mongodb, --file, /init.js]
+
+  kafka:
+    image: *kafka-image
+    stop_grace_period: 60s
+    restart: unless-stopped
+    networks: [events]
+    volumes: [kafka_data:/var/lib/kafka/data]
+    environment:
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:?Run create_env.py}
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx384m"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server kafka:29092 --list >/dev/null"]
+      interval: 45s
+      timeout: 25s
+      retries: 8
+      start_period: 30s
+
+  kafka-init:
+    image: *kafka-image
+    networks: [events]
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for topic in nexora.ticket.events.v1 nexora.ticket.events.v1.notification.dlt nexora.ticket.audit.v1 nexora.ticket.audit.v1.dlt; do
+          kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+        done
+
+
+  identity:
+    build:
+      context: ./services/identity-service
+      dockerfile: ../../infrastructure/docker/Service.Dockerfile
+      args: &javaArgs
+        BUILD_MODE: ${BUILD_MODE:-source}
+    restart: unless-stopped
+    networks: [services, sql]
+    depends_on:
+      sql-init: {condition: service_completed_successfully}
+    environment:
+      SERVER_PORT: "8083"
+      CORS_ALLOWED_ORIGINS: *webOrigins
+      JWT_SECRET: ${JWT_SECRET:?Run create_env.py}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?Run create_env.py}
+      IDENTITY_DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=nexora_identity;encrypt=true;trustServerCertificate=true
+      IDENTITY_DB_USERNAME: nexora_identity_app
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?Run create_env.py}
+      SPRING_PROFILES_ACTIVE: demo
+      ADMIN_BOOTSTRAP_ENABLED: "true"
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:?Run create_env.py}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:?Run create_env.py}
+
+  catalog:
+    build:
+      context: ./services/catalog-service
+      dockerfile: ../../infrastructure/docker/Service.Dockerfile
+      args: *javaArgs
+    restart: unless-stopped
+    networks: [services, sql]
+    depends_on:
+      sql-init: {condition: service_completed_successfully}
+      identity: {condition: service_healthy}
+    environment:
+      SERVER_PORT: "8084"
+      CORS_ALLOWED_ORIGINS: *webOrigins
+      JWT_SECRET: ${JWT_SECRET:?Run create_env.py}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?Run create_env.py}
+      IDENTITY_SERVICE_URL: http://identity:8083
+      CATALOG_DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=nexora_catalog;encrypt=true;trustServerCertificate=true
+      CATALOG_DB_USERNAME: nexora_catalog_app
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Run create_env.py}
+
+  notification:
+    build:
+      context: ./services/notification-service
+      dockerfile: ../../infrastructure/docker/Service.Dockerfile
+      args: *javaArgs
+    restart: unless-stopped
+    networks: [services, mongo, events]
+    depends_on:
+      mongo-init: {condition: service_completed_successfully}
+      kafka-init: {condition: service_completed_successfully}
+      identity: {condition: service_healthy}
+    environment:
+      SERVER_PORT: "8086"
+      CORS_ALLOWED_ORIGINS: *webOrigins
+      JWT_SECRET: ${JWT_SECRET:?Run create_env.py}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?Run create_env.py}
+      IDENTITY_SERVICE_URL: http://identity:8083
+      NOTIFICATION_MONGO_URI: mongodb://nexora_notification_app:${NOTIFICATION_MONGO_PASSWORD:?Run create_env.py}@mongodb:27017/nexora_notification?authSource=nexora_notification
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      NOTIFICATION_CONSUMER_ENABLED: "true"
+      AUDIT_CONSUMER_ENABLED: "true"
+
+  ticket:
+    build:
+      context: ./services/ticket-service
+      dockerfile: ../../infrastructure/docker/Service.Dockerfile
+      args: *javaArgs
+    restart: unless-stopped
+    networks: [services, sql, mongo, events]
+    volumes: [uploads:/uploads]
+    depends_on:
+      sql-init: {condition: service_completed_successfully}
+      mongo-init: {condition: service_completed_successfully}
+      kafka-init: {condition: service_completed_successfully}
+      identity: {condition: service_healthy}
+      catalog: {condition: service_healthy}
+      notification: {condition: service_healthy}
+    environment:
+      SERVER_PORT: "8085"
+      CORS_ALLOWED_ORIGINS: *webOrigins
+      JWT_SECRET: ${JWT_SECRET:?Run create_env.py}
+      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?Run create_env.py}
+      IDENTITY_SERVICE_URL: http://identity:8083
+      TICKET_DB_URL: jdbc:sqlserver://sqlserver:1433;databaseName=nexora_ticket;encrypt=true;trustServerCertificate=true
+      TICKET_DB_USERNAME: nexora_ticket_app
+      TICKET_DB_PASSWORD: ${TICKET_DB_PASSWORD:?Run create_env.py}
+      TICKET_MONGO_URI: mongodb://nexora_ticket_app:${TICKET_MONGO_PASSWORD:?Run create_env.py}@mongodb:27017/nexora_ticket?authSource=nexora_ticket
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      CATALOG_INTERNAL_URL: http://catalog:8084
+      TICKET_OUTBOX_ENABLED: "true"
+      TICKET_AUDIT_PUBLISHER_ENABLED: "true"
+      TICKET_FILE_STORAGE_ROOT: /uploads
+
+  gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: ../../infrastructure/docker/Service.Dockerfile
+      args: *javaArgs
+    restart: unless-stopped
+    networks: [edge, services]
+    ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8080"]
+    depends_on:
+      identity: {condition: service_healthy}
+      catalog: {condition: service_healthy}
+      ticket: {condition: service_healthy}
+      notification: {condition: service_healthy}
+    environment:
+      SERVER_PORT: "8080"
+      CORS_ALLOWED_ORIGINS: *webOrigins
+      JWT_SECRET: ${JWT_SECRET:?Run create_env.py}
+      IDENTITY_SERVICE_URL: http://identity:8083
+      SPRING_PROFILES_ACTIVE: compose
+      MONOLITH_PATHS: /_legacy-disabled
+      CATALOG_SERVICE_URL: http://catalog:8084
+      TICKET_SERVICE_URL: http://ticket:8085
+      NOTIFICATION_SERVICE_URL: http://notification:8086
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BUILD_MODE: ${BUILD_MODE:-source}
+    restart: unless-stopped
+    networks: [edge]
+    depends_on:
+      gateway: {condition: service_healthy}
+    ports: ["127.0.0.1:${WEB_PORT:-5173}:8080"]
+
+networks:
+  edge:
+  services: {internal: true}
+  sql: {internal: true}
+  mongo: {internal: true}
+  events: {internal: true}
+
+volumes:
+  uploads:
+  sql_data:
+  mongo_data:
+  mongo_config:
+  kafka_data:
