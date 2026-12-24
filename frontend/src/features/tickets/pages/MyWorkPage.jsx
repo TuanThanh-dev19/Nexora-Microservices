@@ -1,16 +1,8 @@
-import {
-  Badge,
-  Button,
-  Card,
-  Col,
-  Container,
-  Form,
-  Stack,
-  Table,
-} from 'react-bootstrap'
+import { DataTable } from '../../../shared/components/DataTable'
+import { PriorityBadge } from '../../../shared/components/PriorityBadge'
+import { Button, Card, Col, Container, Form, Stack } from 'react-bootstrap'
 import { Link, useLocation } from 'react-router'
 import { FiClipboard } from 'react-icons/fi'
-import { PRIORITY_LABELS } from '../../../shared/constants/priorities'
 import { EmptyState } from '../../../shared/components/EmptyState'
 import { LoadingSpinner } from '../../../shared/components/LoadingSpinner'
 import { TicketErrorState } from '../components/TicketErrorState'
@@ -117,8 +109,8 @@ export function MyWorkPage() {
                   {data.content.length === 0 ? (
                     <EmptyState message="Không có công việc phù hợp." />
                   ) : (
-                    <Table
-                      responsive
+                    <DataTable
+                      label="Công việc của tôi"
                       hover
                       className="align-middle ticket-table"
                     >
@@ -156,15 +148,7 @@ export function MyWorkPage() {
                               <TicketStatusBadge status={ticket.status} />
                             </td>
                             <td>
-                              <Badge
-                                bg="light"
-                                text="dark"
-                                className="priority-badge"
-                                data-priority={ticket.priority}
-                              >
-                                {PRIORITY_LABELS[ticket.priority] ??
-                                  ticket.priority}
-                              </Badge>
+                              <PriorityBadge priority={ticket.priority} />
                             </td>
                             <td>{ticket.location.name}</td>
                             <td>
@@ -185,7 +169,7 @@ export function MyWorkPage() {
                           </tr>
                         ))}
                       </tbody>
-                    </Table>
+                    </DataTable>
                   )}
                   <Stack
                     direction="horizontal"

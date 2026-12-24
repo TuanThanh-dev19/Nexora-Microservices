@@ -1,3 +1,5 @@
+import { DataTable } from '../../../shared/components/DataTable'
+import { Avatar } from '../../../shared/components/Avatar'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
@@ -10,7 +12,6 @@ import {
   Form,
   Row,
   Stack,
-  Table,
 } from 'react-bootstrap'
 import {
   FiAlertCircle,
@@ -66,7 +67,8 @@ export function UserListPage() {
     ...(role ? { role } : {}),
   }
 
-  const { data, isLoading, isError, error, refetch } = useAdminUsers(queryParams)
+  const { data, isLoading, isError, error, refetch } =
+    useAdminUsers(queryParams)
 
   // Create user mutation
   const createMutation = useMutation({
@@ -83,7 +85,8 @@ export function UserListPage() {
 
   // Update status mutation
   const statusMutation = useMutation({
-    mutationFn: ({ userId, payload }) => adminUserApi.updateStatus(userId, payload),
+    mutationFn: ({ userId, payload }) =>
+      adminUserApi.updateStatus(userId, payload),
     onSuccess: (updatedUser) => {
       setStatusModalUser(null)
       setStatusModalTarget(null)
@@ -97,7 +100,8 @@ export function UserListPage() {
 
   // Update roles mutation
   const rolesMutation = useMutation({
-    mutationFn: ({ userId, payload }) => adminUserApi.updateRoles(userId, payload),
+    mutationFn: ({ userId, payload }) =>
+      adminUserApi.updateRoles(userId, payload),
     onSuccess: (updatedUser) => {
       setRolesModalUser(null)
       setNotice({
@@ -132,7 +136,8 @@ export function UserListPage() {
           <p className="eyebrow">QUẢN TRỊ HỆ THỐNG</p>
           <h1 className="h2">Quản lý người dùng</h1>
           <p className="text-secondary mb-0">
-            Tạo tài khoản, kiểm soát trạng thái hoạt động và phân quyền vai trò người dùng trong hệ thống.
+            Tạo tài khoản, kiểm soát trạng thái hoạt động và phân quyền vai trò
+            người dùng trong hệ thống.
           </p>
         </div>
         <div className="d-flex align-items-center gap-2">
@@ -154,11 +159,15 @@ export function UserListPage() {
 
       {/* Mock Mode Alert Banner */}
       {isMockMode && (
-        <Alert variant="warning" className="d-flex align-items-center gap-2 mb-3 shadow-sm">
+        <Alert
+          variant="warning"
+          className="d-flex align-items-center gap-2 mb-3 shadow-sm"
+        >
           <FiInfo className="flex-shrink-0 fs-5" aria-hidden="true" />
           <div>
-            <strong>Chế độ mô phỏng (Mock Mode):</strong> Các thao tác tạo, cập nhật trạng thái và vai trò
-            chỉ lưu tạm thời trên bộ nhớ trình duyệt và không tác động đến backend thực tế.
+            <strong>Chế độ mô phỏng (Mock Mode):</strong> Các thao tác tạo, cập
+            nhật trạng thái và vai trò chỉ lưu tạm thời trên bộ nhớ trình duyệt
+            và không tác động đến backend thực tế.
           </div>
         </Alert>
       )}
@@ -171,7 +180,9 @@ export function UserListPage() {
           onClose={() => setNotice(null)}
           className="d-flex align-items-center gap-2 mb-3"
         >
-          {notice.type === 'success' && <FiCheckCircle className="flex-shrink-0" aria-hidden="true" />}
+          {notice.type === 'success' && (
+            <FiCheckCircle className="flex-shrink-0" aria-hidden="true" />
+          )}
           <div>{notice.message}</div>
         </Alert>
       )}
@@ -183,7 +194,10 @@ export function UserListPage() {
           <div className="p-3 mb-4 bg-light rounded-3 border">
             <Row className="g-3 align-items-end">
               <Col xs={12} sm={6} md={3}>
-                <Form.Label htmlFor="user-filter-status" className="small fw-semibold text-muted">
+                <Form.Label
+                  htmlFor="user-filter-status"
+                  className="small fw-semibold text-muted"
+                >
                   Trạng thái
                 </Form.Label>
                 <Form.Select
@@ -204,7 +218,10 @@ export function UserListPage() {
               </Col>
 
               <Col xs={12} sm={6} md={3}>
-                <Form.Label htmlFor="user-filter-role" className="small fw-semibold text-muted">
+                <Form.Label
+                  htmlFor="user-filter-role"
+                  className="small fw-semibold text-muted"
+                >
                   Vai trò
                 </Form.Label>
                 <Form.Select
@@ -224,8 +241,11 @@ export function UserListPage() {
                 </Form.Select>
               </Col>
 
-              <Col xs={6} sm={6} md={3}>
-                <Form.Label htmlFor="user-page-size" className="small fw-semibold text-muted">
+              <Col xs={12} sm={6} md={3}>
+                <Form.Label
+                  htmlFor="user-page-size"
+                  className="small fw-semibold text-muted"
+                >
                   Số lượng / trang
                 </Form.Label>
                 <Form.Select
@@ -244,7 +264,7 @@ export function UserListPage() {
                 </Form.Select>
               </Col>
 
-              <Col xs={6} sm={6} md={3} className="d-flex align-items-end">
+              <Col xs={12} sm={6} md={3} className="d-flex align-items-end">
                 {(status || role) && (
                   <Button
                     variant="outline-secondary"
@@ -269,15 +289,24 @@ export function UserListPage() {
           </div>
 
           {/* Content state */}
-          {isLoading && <LoadingSpinner label="Đang tải danh sách người dùng..." />}
+          {isLoading && (
+            <LoadingSpinner label="Đang tải danh sách người dùng..." />
+          )}
 
           {isError && (
-            <Alert variant="danger" className="d-flex align-items-center justify-content-between">
+            <Alert
+              variant="danger"
+              className="d-flex align-items-center justify-content-between"
+            >
               <div className="d-flex align-items-center gap-2">
                 <FiAlertCircle className="fs-5" aria-hidden="true" />
                 <span>{formatAdminUserError(error)}</span>
               </div>
-              <Button variant="outline-danger" size="sm" onClick={() => refetch()}>
+              <Button
+                variant="outline-danger"
+                size="sm"
+                onClick={() => refetch()}
+              >
                 Thử lại
               </Button>
             </Alert>
@@ -288,7 +317,11 @@ export function UserListPage() {
               {data.content.length === 0 ? (
                 <EmptyState message="Không tìm thấy người dùng nào phù hợp với bộ lọc." />
               ) : (
-                <Table responsive hover className="align-middle ticket-table mb-4">
+                <DataTable
+                  label="Người dùng"
+                  hover
+                  className="align-middle ticket-table mb-4"
+                >
                   <thead>
                     <tr>
                       <th>Họ và tên</th>
@@ -306,15 +339,21 @@ export function UserListPage() {
                             to={`/administration/users/${user.id}`}
                             className="fw-semibold text-decoration-none text-dark d-inline-flex align-items-center gap-1"
                           >
+                            <Avatar name={user.fullName} />
                             <span>{user.fullName}</span>
-                            <FiArrowUpRight className="text-muted small" aria-hidden="true" />
+                            <FiArrowUpRight
+                              className="text-muted small"
+                              aria-hidden="true"
+                            />
                           </Link>
                           {user.id != null && (
-                            <div className="text-muted small">ID: #{user.id}</div>
+                            <div className="text-muted small">
+                              ID: #{user.id}
+                            </div>
                           )}
                         </td>
                         <td>
-                          <code>{user.email}</code>
+                          <span className="text-secondary">{user.email}</span>
                         </td>
                         <td>
                           <UserRoleBadges roles={user.roles} />
@@ -357,7 +396,7 @@ export function UserListPage() {
                       </tr>
                     ))}
                   </tbody>
-                </Table>
+                </DataTable>
               )}
 
               {/* Pagination */}
@@ -368,7 +407,8 @@ export function UserListPage() {
                 aria-label="Phân trang danh sách người dùng"
               >
                 <span className="text-muted small">
-                  {data.totalElements} người dùng · Trang {data.page + 1}/{Math.max(1, data.totalPages)}
+                  {data.totalElements} người dùng · Trang {data.page + 1}/
+                  {Math.max(1, data.totalPages)}
                 </span>
                 <Stack direction="horizontal" gap={2}>
                   <Button

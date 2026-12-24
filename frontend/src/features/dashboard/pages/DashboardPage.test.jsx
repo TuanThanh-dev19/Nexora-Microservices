@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -30,11 +31,13 @@ function renderDashboard(roles = ['REQUESTER']) {
   })
 
   return render(
-    <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={{ user: { id: 10, roles } }}>
-        <DashboardPage />
-      </AuthContext.Provider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={{ user: { id: 10, roles } }}>
+          <DashboardPage />
+        </AuthContext.Provider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   )
 }
 
@@ -63,6 +66,13 @@ describe('DashboardPage', () => {
     server.use(http.get(SUMMARY_URL, () => HttpResponse.json(successSummary)))
 
     renderDashboard(['ADMIN'])
+    expect(screen.getByRole('link', { name: 'Người dùng' })).toHaveAttribute(
+      'href',
+      '/administration/users',
+    )
+    expect(
+      screen.queryByRole('link', { name: 'Tạo phiếu' }),
+    ).not.toBeInTheDocument()
 
     expect(await screen.findByText('12')).toBeInTheDocument()
     expect(screen.getByText('4')).toBeInTheDocument()
@@ -152,4 +162,18 @@ describe('DashboardPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(attempts).toBe(2)
   })
+})
+
+it('keeps both personal shortcuts for a requester who is also a technician', async () => {
+  server.use(http.get(SUMMARY_URL, () => HttpResponse.json(successSummary)))
+  renderDashboard(['REQUESTER', 'TECHNICIAN'])
+  expect(
+    await screen.findByRole('link', { name: 'Báo cáo sự cố' }),
+  ).toHaveAttribute('href', '/tickets/new')
+  expect(
+    screen.getByRole('link', { name: 'Công việc của tôi' }),
+  ).toHaveAttribute('href', '/my-work')
+  expect(
+    screen.queryByRole('link', { name: 'Người dùng' }),
+  ).not.toBeInTheDocument()
 })

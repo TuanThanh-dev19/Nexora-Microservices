@@ -1,112 +1,109 @@
-import { Card, Col, Container, Row } from 'react-bootstrap'
 import {
   FiArrowRight,
-  FiBarChart2,
-  FiClipboard,
-  FiGrid,
   FiLayers,
-  FiMapPin,
   FiPackage,
+  FiClipboard,
+  FiBarChart2,
 } from 'react-icons/fi'
+import { DashboardPreview } from '../components/DashboardPreview'
+import { useAuth } from '../../auth/context/useAuth'
 
-const modules = [
+const features = [
   [
-    'Ticket workflow',
-    'Tra cứu phiếu yêu cầu, thông tin sự cố và lịch sử xử lý trong cùng một nơi.',
     FiClipboard,
+    'Ticket workflow',
+    'Follow each incident from the first report to the final fix.',
   ],
   [
-    'Equipment',
-    'Không gian dành cho thiết bị, địa điểm và lịch sử bảo trì của campus.',
     FiPackage,
+    'Equipment',
+    'Find assets by location and review changes to their status.',
   ],
   [
-    'Dynamic forms',
-    'Biểu mẫu theo từng loại sự cố, giữ đúng phiên bản và thông tin đã ghi nhận.',
     FiLayers,
+    'Dynamic forms',
+    'Collect the right details for each type of incident.',
   ],
   [
-    'Dashboard',
-    'Không gian tổng quan về phiếu yêu cầu, tiến độ xử lý và thời hạn SLA.',
     FiBarChart2,
+    'Dashboard',
+    'See open tickets and spot approaching SLA deadlines.',
   ],
 ]
-
 export function HomePage() {
+  const { user } = useAuth()
   return (
-    <Container className="page-container home-page">
-      <section className="home-hero">
-        <div className="hero-copy">
-          <p className="eyebrow">KẾT NỐI CAMPUS · CHĂM SÓC KHÔNG GIAN CHUNG</p>
-          <h1>Nexora</h1>
-          <h2>
-            Mọi sự cố.
+    <div lang="en" className="landing">
+      <div className="landing-intro">
+        <div className="container">
+          <h1>
+            Smarter Campus.
             <br />
-            <span>Một nơi theo dõi.</span>
-          </h2>
-          <p className="hero-description">
-            Thông tin rõ ràng hơn, phối hợp dễ dàng hơn. Cùng chăm sóc thiết bị
-            và cơ sở vật chất để campus luôn sẵn sàng cho mỗi ngày.
+            <em>Better Operations.</em>
+          </h1>
+          <p>
+            Streamline campus incident reporting, maintenance workflows, and
+            asset management with one unified platform.
           </p>
-          <div className="hero-actions">
-            <a href="/tickets" className="btn btn-primary">
-              Xem phiếu yêu cầu <FiArrowRight aria-hidden="true" />
+          <div className="d-flex justify-content-center flex-wrap gap-2">
+            <a
+              className="btn btn-primary"
+              href={user ? '/dashboard' : '/login'}
+            >
+              Get Started <FiArrowRight />
             </a>
-            <a href="/dashboard" className="btn btn-outline-secondary">
-              Khám phá tổng quan
+            <a className="btn btn-outline-secondary bg-white" href="#features">
+              Explore Features
             </a>
           </div>
+          <DashboardPreview />
         </div>
-        <div className="campus-scene" aria-hidden="true">
-          <div className="scene-orbit" />
-          <div className="campus-emblem">
-            <FiGrid />
-            <span>
-              Không gian chung.
-              <br />
-              Chăm sóc cùng nhau.
-            </span>
-          </div>
-          <div className="scene-label scene-location">
-            <FiMapPin /> Địa điểm
-          </div>
-          <div className="scene-label scene-ticket">
-            <FiClipboard /> Phiếu yêu cầu
-          </div>
-          <div className="scene-label scene-form">
-            <FiLayers /> Biểu mẫu
-          </div>
-          <span className="scene-dot dot-one" />
-          <span className="scene-dot dot-two" />
-        </div>
-      </section>
-      <div className="section-heading">
-        <div>
-          <p className="eyebrow">TRONG NEXORA</p>
-          <h2>Một không gian quản lý chung</h2>
-        </div>
-        <p className="text-secondary mb-0">
-          Thông tin cần thiết, ngay trong tầm tay.
-        </p>
       </div>
-      <Row className="g-3 module-grid">
-        {modules.map(([title, description, Icon], index) => (
-          <Col md={6} key={title}>
-            <Card className="h-100 module-card">
-              <Card.Body>
-                <div className="module-card-top">
-                  <span className="module-icon">
-                    <Icon aria-hidden="true" />
-                  </span>
-                  <span className="module-number">0{index + 1}</span>
-                </div>
-                <Card.Title>{title}</Card.Title>
-                <Card.Text className="text-secondary">{description}</Card.Text>
-              </Card.Body>
-            </Card>
-          </Col>
-        ))}
-      </Row>
-    </Container>
+      <div className="container landing-sections">
+        <section id="features">
+          <p className="eyebrow">Features</p>
+          <h2>One workspace for campus care.</h2>
+          <div className="feature-grid">
+            {features.map(([Icon, title, body]) => (
+              <article key={title}>
+                <Icon />
+                <h3>{title}</h3>
+                <p>{body}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+        <section id="workflow">
+          <p className="eyebrow">How it works</p>
+          <h2>From report to repair.</h2>
+          <ol>
+            {[
+              'Report an issue with its location and photos.',
+              'Review the ticket and assign a technician.',
+              'Record the work, verify the result and close the ticket.',
+            ].map((text, i) => (
+              <li key={text}>
+                <strong>0{i + 1}</strong>
+                {text}
+              </li>
+            ))}
+          </ol>
+        </section>
+        <section id="about">
+          <p className="eyebrow">About Nexora</p>
+          <h2>Built for shared spaces.</h2>
+          <p>
+            Nexora connects students, staff and maintenance teams so everyone
+            can follow the progress of repairs across campus.
+          </p>
+          <a href="/tickets">
+            View tickets <FiArrowRight />
+          </a>{' '}
+          <a className="ms-4" href="/dashboard">
+            Dashboard <FiArrowRight />
+          </a>
+        </section>
+      </div>
+    </div>
   )
 }

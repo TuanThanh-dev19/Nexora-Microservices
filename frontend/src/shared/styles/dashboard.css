@@ -1,0 +1,94 @@
+.metric-card {
+  --metric-color: var(--indigo);
+  --metric-bg: var(--nexa-soft);
+}
+.metric-blue {
+  --metric-color: var(--info);
+  --metric-bg: #edf3fb;
+}
+.metric-amber {
+  --metric-color: var(--warning);
+  --metric-bg: #fff7e7;
+}
+.metric-green {
+  --metric-color: var(--success);
+  --metric-bg: #eff6ed;
+}
+.metric-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.metric-heading .card-subtitle {
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.metric-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  color: var(--metric-color);
+  background: var(--metric-bg);
+  font-size: 19px;
+}
+.metric-value {
+  font-size: 2.1rem;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.metric-accent {
+  display: block;
+  width: 28px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--metric-color);
+  margin-top: 17px;
+}
+.dashboard-empty-state {
+  border: 1px dashed var(--stroke);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 24px;
+}
+
+.quick-actions {
+  margin-top: 36px;
+}
+.quick-actions h2 {
+  font-size: 1.15rem;
+  margin-bottom: 16px;
+}
+.quick-actions > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+.quick-actions a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  font-size: 0.9rem;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 500;
+}
+.quick-actions svg {
+  color: var(--indigo);
+  font-size: 18px;
+}
+.quick-actions a:hover {
+  border-color: var(--accent);
+  color: var(--indigo);
+}

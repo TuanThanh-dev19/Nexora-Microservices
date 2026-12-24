@@ -7,6 +7,7 @@ import { NotificationDropdown } from './NotificationDropdown'
 export function NotificationBell() {
   const navigate = useNavigate()
   const dropdownRef = useRef(null)
+  const buttonRef = useRef(null)
 
   const {
     isOpen,
@@ -38,6 +39,7 @@ export function NotificationBell() {
 
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
+        buttonRef.current?.focus()
         toggleDropdown(false)
       }
     }
@@ -68,9 +70,7 @@ export function NotificationBell() {
   }
 
   const bellLabel =
-    unreadCount > 0
-      ? `Thông báo (${unreadCount} chưa đọc)`
-      : 'Thông báo'
+    unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : 'Thông báo'
 
   const displayCount = unreadCount > 99 ? '99+' : unreadCount
 
@@ -78,6 +78,7 @@ export function NotificationBell() {
     <div className="notification-bell-wrapper" ref={dropdownRef}>
       <button
         type="button"
+        ref={buttonRef}
         className={`notification-bell-btn ${isOpen ? 'active' : ''}`}
         onClick={() => toggleDropdown()}
         aria-label={bellLabel}
@@ -112,4 +113,3 @@ export function NotificationBell() {
     </div>
   )
 }
-

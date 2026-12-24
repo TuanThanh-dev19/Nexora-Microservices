@@ -29,15 +29,20 @@ export function LoginForm({ onSubmit }) {
           autoComplete="username"
           placeholder="Email của bạn"
           disabled={isSubmitting}
+          aria-invalid={Boolean(errors.email)}
+          aria-describedby="error-email"
           isInvalid={Boolean(errors.email)}
           {...emailField}
           onChange={(event) => {
             // Remove pasted leading whitespace before updating form state.
-            event.target.value = event.target.value.replace(/^[\s\u200B\u2060]+/u, '')
+            event.target.value = event.target.value.replace(
+              /^[\s\u200B\u2060]+/u,
+              '',
+            )
             void emailField.onChange(event)
           }}
         />
-        <Form.Control.Feedback type="invalid">
+        <Form.Control.Feedback type="invalid" id="error-email" role="alert">
           {errors.email?.message}
         </Form.Control.Feedback>
       </Form.Group>
@@ -50,6 +55,8 @@ export function LoginForm({ onSubmit }) {
             autoComplete="current-password"
             placeholder="Nhập mật khẩu"
             disabled={isSubmitting}
+            aria-invalid={Boolean(errors.password)}
+            aria-describedby="error-password"
             isInvalid={Boolean(errors.password)}
             {...register('password')}
           />
@@ -61,9 +68,17 @@ export function LoginForm({ onSubmit }) {
             aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
             onClick={() => setShowPassword((prev) => !prev)}
           >
-            {showPassword ? <FiEyeOff aria-hidden="true" /> : <FiEye aria-hidden="true" />}
+            {showPassword ? (
+              <FiEyeOff aria-hidden="true" />
+            ) : (
+              <FiEye aria-hidden="true" />
+            )}
           </Button>
-          <Form.Control.Feedback type="invalid">
+          <Form.Control.Feedback
+            type="invalid"
+            id="error-password"
+            role="alert"
+          >
             {errors.password?.message}
           </Form.Control.Feedback>
         </InputGroup>
@@ -81,4 +96,3 @@ export function LoginForm({ onSubmit }) {
     </Form>
   )
 }
-

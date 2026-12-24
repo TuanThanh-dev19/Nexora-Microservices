@@ -1,3 +1,4 @@
+import { DataTable } from '../../../shared/components/DataTable'
 import {
   FiCheckCircle,
   FiChevronRight,
@@ -6,7 +7,7 @@ import {
   FiPlus,
   FiSlash,
 } from 'react-icons/fi'
-import { Alert, Badge, Button, Card, Col, Row, Table } from 'react-bootstrap'
+import { Alert, Badge, Button, Card, Col, Row } from 'react-bootstrap'
 import {
   LOCATION_TYPE_CODES,
   LOCATION_TYPE_LABELS,
@@ -45,8 +46,8 @@ export function LocationDetailPanel({
           <FiInfo size={40} className="mb-3 text-muted" aria-hidden="true" />
           <h3 className="h5 mb-2">Chưa chọn địa điểm</h3>
           <p className="mb-0">
-            Vui lòng chọn một địa điểm từ cây bên trái để xem thông tin chi tiết,
-            quản lý địa điểm con hoặc thực hiện chỉnh sửa.
+            Vui lòng chọn một địa điểm từ cây bên trái để xem thông tin chi
+            tiết, quản lý địa điểm con hoặc thực hiện chỉnh sửa.
           </p>
         </Card.Body>
       </Card>
@@ -61,11 +62,17 @@ export function LocationDetailPanel({
       <Card.Body>
         {/* Breadcrumb path */}
         {breadcrumbs.length > 0 && (
-          <nav aria-label="Đường dẫn phân cấp địa điểm" className="location-breadcrumb">
+          <nav
+            aria-label="Đường dẫn phân cấp địa điểm"
+            className="location-breadcrumb"
+          >
             {breadcrumbs.map((crumb, idx) => {
               const isLast = idx === breadcrumbs.length - 1
               return (
-                <span key={crumb.id} className="d-inline-flex align-items-center gap-1">
+                <span
+                  key={crumb.id}
+                  className="d-inline-flex align-items-center gap-1"
+                >
                   {isLast ? (
                     <span className="breadcrumb-current" aria-current="page">
                       {crumb.name}
@@ -79,7 +86,12 @@ export function LocationDetailPanel({
                       {crumb.name}
                     </button>
                   )}
-                  {!isLast && <FiChevronRight className="breadcrumb-sep" aria-hidden="true" />}
+                  {!isLast && (
+                    <FiChevronRight
+                      className="breadcrumb-sep"
+                      aria-hidden="true"
+                    />
+                  )}
                 </span>
               )
             })}
@@ -151,13 +163,17 @@ export function LocationDetailPanel({
         <Row className="g-3 mb-4">
           <Col sm={6}>
             <div className="p-3 bg-light rounded border h-100">
-              <span className="text-secondary small d-block mb-1">Địa điểm cha</span>
+              <span className="text-secondary small d-block mb-1">
+                Địa điểm cha
+              </span>
               {location.parentId == null ? (
                 <span className="fw-semibold text-dark">
                   Địa điểm gốc (Cơ sở — không có cha)
                 </span>
               ) : parentQuery.isPending ? (
-                <span className="text-secondary small">Đang tải địa điểm cha...</span>
+                <span className="text-secondary small">
+                  Đang tải địa điểm cha...
+                </span>
               ) : parentQuery.data ? (
                 <div className="d-flex align-items-center justify-content-between gap-2">
                   <div>
@@ -184,7 +200,9 @@ export function LocationDetailPanel({
 
           <Col sm={6}>
             <div className="p-3 bg-light rounded border h-100">
-              <span className="text-secondary small d-block mb-1">Cấp độ phân cấp</span>
+              <span className="text-secondary small d-block mb-1">
+                Cấp độ phân cấp
+              </span>
               <span className="fw-semibold text-dark">
                 {typeLabel} ({location.type})
               </span>
@@ -237,7 +255,11 @@ export function LocationDetailPanel({
                 Chưa có địa điểm con nào thuộc {location.name}.
               </p>
             ) : (
-              <Table responsive hover className="align-middle mb-0 small">
+              <DataTable
+                label="Địa điểm con"
+                hover
+                className="align-middle mb-0 small"
+              >
                 <thead>
                   <tr>
                     <th>Tên địa điểm</th>
@@ -253,7 +275,10 @@ export function LocationDetailPanel({
                       <td>
                         <strong>{child.name}</strong>
                         {child.description && (
-                          <div className="text-secondary small text-truncate" style={{ maxWidth: '240px' }}>
+                          <div
+                            className="text-secondary small text-truncate"
+                            style={{ maxWidth: '240px' }}
+                          >
                             {child.description}
                           </div>
                         )}
@@ -283,7 +308,7 @@ export function LocationDetailPanel({
                     </tr>
                   ))}
                 </tbody>
-              </Table>
+              </DataTable>
             )}
           </div>
         )}

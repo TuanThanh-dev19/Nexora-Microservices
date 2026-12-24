@@ -1,7 +1,8 @@
+import { DataTable } from '../../../shared/components/DataTable'
+import { PriorityBadge } from '../../../shared/components/PriorityBadge'
 import { useState } from 'react'
 import {
   Alert,
-  Badge,
   Button,
   Card,
   Col,
@@ -10,7 +11,6 @@ import {
   Row,
   Spinner,
   Stack,
-  Table,
 } from 'react-bootstrap'
 import { Link } from 'react-router'
 import {
@@ -24,10 +24,8 @@ import {
 } from 'react-icons/fi'
 import { useQuery } from '@tanstack/react-query'
 import { reportApi } from '../api/reportApi'
-import { PRIORITY_LABELS, PRIORITY_OPTIONS } from '../../../shared/constants/priorities'
-import {
-  TICKET_STATUS_CODES,
-} from '../../tickets/constants/ticketStatuses'
+import { PRIORITY_OPTIONS } from '../../../shared/constants/priorities'
+import { TICKET_STATUS_CODES } from '../../tickets/constants/ticketStatuses'
 import { TicketStatusBadge } from '../../tickets/components/TicketStatusBadge'
 import { formatTicketTime } from '../../tickets/utils/ticketFormatting'
 import { MetricCard } from '../../dashboard/components/MetricCard'
@@ -156,7 +154,9 @@ export function TicketReportPage() {
         }
       }
 
-      const blob = new Blob([response.data], { type: 'text/csv; charset=UTF-8' })
+      const blob = new Blob([response.data], {
+        type: 'text/csv; charset=UTF-8',
+      })
       const downloadUrl = window.URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = downloadUrl
@@ -197,7 +197,8 @@ export function TicketReportPage() {
           <p className="eyebrow">BÁO CÁO & THỐNG KÊ</p>
           <h1 className="h2 mb-1">Báo cáo Ticket</h1>
           <p className="text-secondary mb-0">
-            Báo cáo tổng hợp và chi tiết Ticket theo khoảng thời gian dành cho Quản lý / Quản trị viên.
+            Báo cáo tổng hợp và chi tiết Ticket theo khoảng thời gian dành cho
+            Quản lý / Quản trị viên.
           </p>
         </div>
         <span className="page-heading-icon">
@@ -207,7 +208,10 @@ export function TicketReportPage() {
 
       <Alert variant="info" className="d-flex align-items-center gap-2 mb-4">
         <FiInfo className="flex-shrink-0" />
-        <span>Ticket được tạo trong khoảng ngày đã chọn; trạng thái cập nhật tại thời điểm lập báo cáo.</span>
+        <span>
+          Ticket được tạo trong khoảng ngày đã chọn; trạng thái cập nhật tại
+          thời điểm lập báo cáo.
+        </span>
       </Alert>
 
       {/* Filter Form Card */}
@@ -215,34 +219,49 @@ export function TicketReportPage() {
         <Card.Body>
           <Form onSubmit={handleApplyFilters}>
             <Row className="g-3 align-items-end">
-              <Col xs={12} sm={6} lg={3}>
+              <Col xs={12} sm={6} xl={3}>
                 <Form.Group controlId="report-fromDate">
                   <Form.Label>Từ ngày (Asia/Bangkok)</Form.Label>
                   <Form.Control
                     type="date"
                     value={formValues.fromDate}
-                    onChange={(e) => setFormValues((prev) => ({ ...prev, fromDate: e.target.value }))}
+                    onChange={(e) =>
+                      setFormValues((prev) => ({
+                        ...prev,
+                        fromDate: e.target.value,
+                      }))
+                    }
                     required
                   />
                 </Form.Group>
               </Col>
-              <Col xs={12} sm={6} lg={3}>
+              <Col xs={12} sm={6} xl={3}>
                 <Form.Group controlId="report-toDate">
                   <Form.Label>Đến ngày (Asia/Bangkok)</Form.Label>
                   <Form.Control
                     type="date"
                     value={formValues.toDate}
-                    onChange={(e) => setFormValues((prev) => ({ ...prev, toDate: e.target.value }))}
+                    onChange={(e) =>
+                      setFormValues((prev) => ({
+                        ...prev,
+                        toDate: e.target.value,
+                      }))
+                    }
                     required
                   />
                 </Form.Group>
               </Col>
-              <Col xs={12} sm={6} lg={2}>
+              <Col xs={12} sm={6} xl={3}>
                 <Form.Group controlId="report-priority">
                   <Form.Label>Mức ưu tiên</Form.Label>
                   <Form.Select
                     value={formValues.priority}
-                    onChange={(e) => setFormValues((prev) => ({ ...prev, priority: e.target.value }))}
+                    onChange={(e) =>
+                      setFormValues((prev) => ({
+                        ...prev,
+                        priority: e.target.value,
+                      }))
+                    }
                   >
                     <option value="">Tất cả</option>
                     {PRIORITY_OPTIONS.map((opt) => (
@@ -253,7 +272,7 @@ export function TicketReportPage() {
                   </Form.Select>
                 </Form.Group>
               </Col>
-              <Col xs={12} sm={6} lg={2}>
+              <Col xs={12} sm={6} xl={3}>
                 <Form.Group controlId="report-locationId">
                   <Form.Label>Mã vị trí (ID)</Form.Label>
                   <Form.Control
@@ -261,13 +280,26 @@ export function TicketReportPage() {
                     min="1"
                     placeholder="VD: 1"
                     value={formValues.locationId}
-                    onChange={(e) => setFormValues((prev) => ({ ...prev, locationId: e.target.value }))}
+                    onChange={(e) =>
+                      setFormValues((prev) => ({
+                        ...prev,
+                        locationId: e.target.value,
+                      }))
+                    }
                   />
                 </Form.Group>
               </Col>
-              <Col xs={12} lg={2}>
-                <Stack direction="horizontal" gap={2} className="w-100">
-                  <Button type="submit" variant="primary" className="flex-grow-1" disabled={isLoading || isFetching}>
+              <Col xs={12}>
+                <Stack
+                  direction="horizontal"
+                  gap={2}
+                  className="justify-content-end flex-wrap"
+                >
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={isLoading || isFetching}
+                  >
                     <FiFilter aria-hidden="true" /> Áp dụng
                   </Button>
                   <Button
@@ -310,9 +342,15 @@ export function TicketReportPage() {
         <Alert variant="danger" role="alert" className="mb-4">
           <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
             <span>
-              {error?.response?.data?.detail || 'Không thể tải dữ liệu báo cáo. Vui lòng kiểm tra lại bộ lọc.'}
+              {error?.response?.data?.detail ||
+                'Không thể tải dữ liệu báo cáo. Vui lòng kiểm tra lại bộ lọc.'}
             </span>
-            <Button variant="outline-danger" size="sm" onClick={() => refetch()} disabled={isFetching}>
+            <Button
+              variant="outline-danger"
+              size="sm"
+              onClick={() => refetch()}
+              disabled={isFetching}
+            >
               {isFetching ? 'Đang tải lại…' : 'Thử lại'}
             </Button>
           </div>
@@ -321,7 +359,7 @@ export function TicketReportPage() {
 
       {/* Metrics Summary Cards */}
       <Row className="g-3 mb-4">
-        <Col xs={12} sm={6} md={3}>
+        <Col xs={12} sm={6} xl={3}>
           <MetricCard
             label="Tổng số Ticket"
             value={totalTickets}
@@ -330,7 +368,7 @@ export function TicketReportPage() {
             accent="teal"
           />
         </Col>
-        <Col xs={12} sm={6} md={3}>
+        <Col xs={12} sm={6} xl={3}>
           <MetricCard
             label="Đang quá hạn SLA"
             value={overdueTickets}
@@ -339,18 +377,17 @@ export function TicketReportPage() {
             accent="amber"
           />
         </Col>
-        <Col xs={12} md={6}>
+        <Col xs={12} xl={6}>
           <Card className="h-100">
             <Card.Body>
-              <Card.Subtitle className="text-secondary mb-3">Phân bố theo trạng thái</Card.Subtitle>
-              <div className="d-flex flex-wrap gap-2">
+              <Card.Subtitle className="text-secondary mb-3">
+                Phân bố theo trạng thái
+              </Card.Subtitle>
+              <div className="report-counts">
                 {Object.values(TICKET_STATUS_CODES).map((statusCode) => {
                   const count = statusCounts[statusCode] ?? 0
                   return (
-                    <div
-                      key={statusCode}
-                      className="d-flex align-items-center border rounded px-2 py-1 bg-light text-nowrap"
-                    >
+                    <div key={statusCode} className="report-count">
                       <TicketStatusBadge status={statusCode} />
                       <span className="ms-2 fw-semibold">{count}</span>
                     </div>
@@ -365,10 +402,13 @@ export function TicketReportPage() {
       {/* Detail Table */}
       <Card>
         <Card.Header className="d-flex justify-content-between align-items-center bg-white py-3">
-          <h2 className="h5 mb-0">Danh sách Ticket ({ticketPage?.totalElements ?? 0})</h2>
+          <h2 className="h5 mb-0">
+            Danh sách Ticket ({ticketPage?.totalElements ?? 0})
+          </h2>
           {summary?.generatedAt && (
             <small className="text-muted">
-              Thời điểm lập báo cáo: {formatTicketTime(summary.generatedAt)} ({summary.timeZone})
+              Thời điểm lập báo cáo: {formatTicketTime(summary.generatedAt)} (
+              {summary.timeZone})
             </small>
           )}
         </Card.Header>
@@ -382,7 +422,11 @@ export function TicketReportPage() {
               <EmptyState message="Không tìm thấy Ticket nào trong khoảng thời gian đã chọn." />
             </div>
           ) : (
-            <Table responsive hover className="align-middle mb-0">
+            <DataTable
+              label="Báo cáo phiếu"
+              hover
+              className="align-middle mb-0"
+            >
               <thead className="table-light">
                 <tr>
                   <th>Mã phiếu</th>
@@ -398,7 +442,10 @@ export function TicketReportPage() {
                 {ticketPage?.content?.map((ticket) => (
                   <tr key={ticket.id}>
                     <td>
-                      <Link to={`/tickets/${ticket.id}`} className="fw-semibold text-decoration-none">
+                      <Link
+                        to={`/tickets/${ticket.id}`}
+                        className="fw-semibold text-decoration-none"
+                      >
                         {ticket.ticketNumber}
                       </Link>
                     </td>
@@ -407,9 +454,7 @@ export function TicketReportPage() {
                       <TicketStatusBadge status={ticket.status} />
                     </td>
                     <td>
-                      <Badge bg="light" text="dark" className="border">
-                        {PRIORITY_LABELS[ticket.priority] ?? ticket.priority}
-                      </Badge>
+                      <PriorityBadge priority={ticket.priority} />
                     </td>
                     <td>{ticket.location?.name ?? '—'}</td>
                     <td>{formatTicketTime(ticket.slaDueAt)}</td>
@@ -417,7 +462,7 @@ export function TicketReportPage() {
                   </tr>
                 ))}
               </tbody>
-            </Table>
+            </DataTable>
           )}
         </Card.Body>
 

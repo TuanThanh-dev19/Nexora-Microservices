@@ -1,3 +1,4 @@
+import { DataTable } from '../../../shared/components/DataTable'
 import { useState } from 'react'
 import {
   Alert,
@@ -8,7 +9,6 @@ import {
   Form,
   Row,
   Spinner,
-  Table,
 } from 'react-bootstrap'
 import { FiPlus, FiSave, FiTool, FiTrash2 } from 'react-icons/fi'
 import { EmptyState } from '../../../shared/components/EmptyState'
@@ -46,7 +46,9 @@ export function TechnicianSkillsPanel({
   // Filter skills catalog to exclude already assigned skills
   const availableSkills = (activeSkillsQuery.data ?? []).filter(
     (catalogSkill) =>
-      !workingSkills.some((ws) => Number(ws.skillId) === Number(catalogSkill.id)),
+      !workingSkills.some(
+        (ws) => Number(ws.skillId) === Number(catalogSkill.id),
+      ),
   )
 
   const handleAddSkill = () => {
@@ -140,7 +142,8 @@ export function TechnicianSkillsPanel({
 
       <Card.Body>
         <p className="text-secondary small mb-3">
-          Cấu hình danh mục chuyên môn và mức độ thành thạo phục vụ việc đối chiếu khi phân công xử lý các sự cố kỹ thuật.
+          Cấu hình danh mục chuyên môn và mức độ thành thạo phục vụ việc đối
+          chiếu khi phân công xử lý các sự cố kỹ thuật.
         </p>
 
         {feedback && (
@@ -241,7 +244,7 @@ export function TechnicianSkillsPanel({
         {workingSkills.length === 0 ? (
           <EmptyState message="Chưa có kỹ năng nào được cấu hình cho kỹ thuật viên này." />
         ) : (
-          <Table responsive hover className="align-middle mb-0">
+          <DataTable label="Kỹ năng" hover className="align-middle mb-0">
             <thead className="table-light">
               <tr>
                 <th style={{ width: '25%' }}>Mã kỹ năng</th>
@@ -305,7 +308,7 @@ export function TechnicianSkillsPanel({
                 </tr>
               ))}
             </tbody>
-          </Table>
+          </DataTable>
         )}
 
         {!readOnly && (

@@ -1,7 +1,7 @@
+import { PriorityBadge } from '../../../shared/components/PriorityBadge'
 import { Alert, Badge, Card, Col, Container, Row, Stack } from 'react-bootstrap'
 import { Link, useLocation, useParams } from 'react-router'
 import { FiEye } from 'react-icons/fi'
-import { PRIORITY_LABELS } from '../../../shared/constants/priorities'
 import { isTicketWorkflowMockEnabled } from '../../../shared/config/env'
 import { demoScope } from '../../../shared/config/demoScope'
 import { useAuth } from '../../auth/context/useAuth'
@@ -78,14 +78,7 @@ export function TicketDetailPage() {
                     {ticket.ticketNumber}
                   </h2>
                   <TicketStatusBadge status={ticket.status} />
-                  <Badge
-                    bg="light"
-                    text="dark"
-                    className="priority-badge"
-                    data-priority={ticket.priority}
-                  >
-                    {PRIORITY_LABELS[ticket.priority] ?? ticket.priority}
-                  </Badge>
+                  <PriorityBadge priority={ticket.priority} />
                 </Stack>
                 <h3 className="ticket-title">{ticket.title}</h3>
                 <Row as="dl" className="mb-0 ticket-metadata">

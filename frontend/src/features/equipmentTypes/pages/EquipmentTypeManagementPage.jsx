@@ -1,6 +1,13 @@
+import { DataTable } from '../../../shared/components/DataTable'
 import { useState } from 'react'
-import { Alert, Badge, Button, Card, Container, Form, Table } from 'react-bootstrap'
-import { FiCheckCircle, FiEdit, FiPlus, FiRotateCcw, FiSlash } from 'react-icons/fi'
+import { Alert, Badge, Button, Card, Container, Form } from 'react-bootstrap'
+import {
+  FiCheckCircle,
+  FiEdit,
+  FiPlus,
+  FiRotateCcw,
+  FiSlash,
+} from 'react-icons/fi'
 import { useEquipmentTypes } from '../hooks/useEquipmentTypes'
 import { EquipmentTypeModal } from '../components/EquipmentTypeModal'
 import { EquipmentTypeDeactivateModal } from '../components/EquipmentTypeDeactivateModal'
@@ -62,7 +69,8 @@ export function EquipmentTypeManagementPage() {
         <div>
           <h1 className="h2 mb-1">Loại thiết bị</h1>
           <p className="text-secondary mb-0">
-            Quản lý danh mục loại thiết bị dùng cho quản lý tài sản và báo cáo sự cố.
+            Quản lý danh mục loại thiết bị dùng cho quản lý tài sản và báo cáo
+            sự cố.
           </p>
         </div>
         <Button
@@ -129,7 +137,11 @@ export function EquipmentTypeManagementPage() {
               <EmptyState message="Không có loại thiết bị nào phù hợp với bộ lọc." />
             </div>
           ) : (
-            <Table responsive hover className="align-middle mb-0">
+            <DataTable
+              label="Loại thiết bị"
+              hover
+              className="align-middle mb-0"
+            >
               <thead>
                 <tr>
                   <th style={{ width: '150px' }}>Mã</th>
@@ -152,7 +164,9 @@ export function EquipmentTypeManagementPage() {
                     </td>
                     <td className="text-secondary small">
                       {item.description || (
-                        <span className="fst-italic text-muted">Chưa có mô tả</span>
+                        <span className="fst-italic text-muted">
+                          Chưa có mô tả
+                        </span>
                       )}
                     </td>
                     <td>
@@ -194,7 +208,7 @@ export function EquipmentTypeManagementPage() {
                   </tr>
                 ))}
               </tbody>
-            </Table>
+            </DataTable>
           )}
         </Card.Body>
       </Card>
