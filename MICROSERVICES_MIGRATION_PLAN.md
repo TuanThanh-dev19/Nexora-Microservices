@@ -1,6 +1,6 @@
 # Kế hoạch chuyển Nexora sang Microservices
 
-> **Thiết kế đã được chủ dự án xác nhận ngày 20/12/2026.** Dự án đang ở giai đoạn 9. Stack Docker độc lập dùng bốn service nghiệp vụ. Các route mặc định ngoài stack vẫn dùng monolith. Việc chuyển thật cần phối hợp với Ticket Operations để duy trì tính nhất quán khi ghi dữ liệu. Các rủi ro giao dịch liên service ở mục 8 được chấp nhận theo phương án đề xuất.
+> **Thiết kế đã được chủ dự án xác nhận ngày 20/12/2026.** Dự án đang ở giai đoạn 10. Stack Docker độc lập dùng bốn service nghiệp vụ. Các route mặc định ngoài stack vẫn dùng monolith. Việc chuyển thật cần phối hợp với Ticket Operations để duy trì tính nhất quán khi ghi dữ liệu. Các rủi ro giao dịch liên service ở mục 8 được chấp nhận theo phương án đề xuất.
 
 ## 1. Căn cứ khảo sát và baseline
 
@@ -272,6 +272,14 @@ Khi nghiệm thu giai đoạn 10, chạy thử hướng dẫn trong README từ 
 
 [NEX-018](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/18) tách hạ tầng demo khỏi baseline. Xem [cách khởi động, kiểm tra phân quyền database, Kafka và phục hồi năm volume](infrastructure/docker/README.md). Bộ dữ liệu mới chỉ có quản trị viên demo và dữ liệu khởi tạo của từng service. Nghiệm thu nghiệp vụ với dữ liệu chuyển từ monolith và quyết định chuyển lưu lượng thật vẫn là các bước riêng.
 
+### Nghiệm thu giai đoạn 10 · [NEX-019](https://github.com/TuanThanh-dev19/Nexora-Microservices/issues/19)
+
+[Hướng dẫn E2E, ERD, demo, đối soát và rollback](docs/microservices/12-acceptance.md) dùng hai môi trường riêng. Trên Compose mới, Newman và Playwright tạo 3 phiếu, 4 ảnh, 6 thông báo và 24 audit cho 9 thao tác. Đã thử ngắt và khôi phục Catalog, Identity. Bản khôi phục 5 volume cũng khớp dữ liệu, quyền tải ảnh, offset Kafka và DLT.
+
+Đối soát baseline cục bộ ngày 24/12/2026 khớp 123 dòng trong 26 bảng và 6 tệp khi so với bản sao cục bộ. Mốc sequence nguồn là 100 và đích là 200. MongoDB có 12 thông báo trong hộp thư, 56 bản cách ly, 0 bình luận và 0 audit lịch sử. Dữ liệu baseline chưa được đưa vào volume demo. Chưa chuyển lưu lượng thật hay xác nhận CI từ GitHub.
+
+Đã phát hiện 9 bộ đếm IDENTITY thấp hơn nguồn. Sau khi sao lưu, chạy CHECKDB và diễn tập trên bản khôi phục, đã nâng 9 bộ đếm của `nexora_ticket` local lên 10001 theo xác nhận của chủ dự án. Đối soát lại các bảng, tệp và MongoDB đạt. Lần chuyển khác phải lấy mốc từ nguồn tại thời điểm đóng ghi.
+
 ## 6. Tiêu chí nghiệm thu tổng thể
 
 - Build và chạy từng service riêng bằng Java 21, deploy cùng frontend + SQL/Mongo/Kafka qua một lệnh Compose; health/readiness đúng dependency; không secret hardcode trong code/compose mặc định runtime.
@@ -291,7 +299,7 @@ Khi nghiệm thu giai đoạn 10, chạy thử hướng dẫn trong README từ 
 | Listener cũ của monolith có thể mất sự kiện sau commit. | Ticket dùng hai outbox SQL và hai kênh Kafka. Các thao tác ngoài phạm vi 9 hành động cần xác nhận riêng, không tự dựng lại audit cho dữ liệu cũ. |
 | V5/V6/V14 trộn domain, V8 có điều kiện xóa, bản schema tổng hợp không phải migration độc lập. | DDL service mới từ trạng thái cuối, bảo toàn Flyway cũ; backfill trước V8 và đối soát trước khi xóa/route cutover. |
 | File attachment là local path, còn Docker scale/restart sẽ đổi filesystem. | Ticket Service sở hữu một persistent volume duy nhất; kiểm tra `storage_key`, quyền và hash; chưa chạy nhiều replica ghi file cho tới khi chuyển storage theo kế hoạch riêng. |
-| Docker daemon hiện không sẵn; test DB thật đang skipped. | Bật daemon và chạy toàn bộ integration/contract/E2E trước khi xác nhận giai đoạn 2 hoặc triển khai. Không dùng baseline unit/H2 để kết luận migration đã an toàn. |
+| Test tích hợp có thể bị bỏ qua khi thiếu biến môi trường. | Bật Docker và các cờ RUN_SQLSERVER_IT, RUN_MONGODB_IT, RUN_KAFKA_IT hoặc RUN_MIGRATION_IT theo module. Kiểm tra số test bị bỏ qua trước khi nghiệm thu. |
 
 ## 8. Điểm cần xác nhận trước khi sửa source
 

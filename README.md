@@ -4,6 +4,17 @@ Nexora là hệ thống báo cáo sự cố và điều phối bảo trì trong 
 
 Để chạy các microservice, xem [hướng dẫn Docker Compose](infrastructure/docker/README.md) cho `compose.stack.yaml`. Môi trường này dùng dữ liệu riêng. File `compose.yaml` vẫn cung cấp hạ tầng cho baseline.
 
+### Demo và kiểm thử MSS301
+
+Xem [hướng dẫn nghiệm thu, sơ đồ kiến trúc, ERD và rollback](docs/microservices/12-acceptance.md). Chuẩn bị Docker Desktop, Python 3.11+, Node.js và Chrome. Chạy từ thư mục gốc khi cổng 8080 và 5173 trống.
+
+```powershell
+npm.cmd ci --prefix tests/e2e
+python -B tests/e2e/accept_stack.py --demo
+```
+
+Mở [trang đăng nhập](http://localhost:5173/login). Script in đường dẫn tới tài khoản tạm cho từng vai trò. Nhấn Enter trong terminal để dừng và xóa demo. Bỏ `--demo` để tự chạy kiểm thử trên project mới.
+
 Xem [tiến độ migration](MICROSERVICES_MIGRATION_PLAN.md) và [hướng dẫn kiểm thử liên service](services/INTERNAL_REST.md). Phần bên dưới mô tả ứng dụng monolith gốc.
 
 Người báo tạo phiếu theo biểu mẫu động; quản lý tiếp nhận và phân công; kỹ thuật viên ghi nhật ký, tải ảnh kết quả và hoàn tất xử lý; người báo đối chiếu rồi đóng phiếu.
