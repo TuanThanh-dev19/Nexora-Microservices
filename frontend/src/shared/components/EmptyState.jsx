@@ -4,7 +4,7 @@ import { FiInbox } from 'react-icons/fi'
 export function EmptyState({ message }) {
   return (
     <Alert variant="light" className="empty-state" role="status">
-      <span className="state-icon">
+      <span className="state-icon" aria-hidden="true">
         <FiInbox aria-hidden="true" />
       </span>
       <p className="mb-0">{message}</p>

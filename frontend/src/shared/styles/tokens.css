@@ -1,0 +1,38 @@
+:root {
+  --surface: #fff;
+  --canvas: #f7f8fa;
+  --ink: #252b31;
+  --primary: var(--ink);
+  --accent: #6366f1;
+  --muted: #64748b;
+  --line: #e5e7eb;
+  --success: #16a34a;
+  --warning: #d97706;
+  --error: #dc2626;
+  --info: #2563eb;
+  --soft: #eef2ff;
+  --indigo: #4338ca;
+  --stroke: #cbd2db;
+  --shadow: 0 2px 5px #192d4906, 0 1px 2px #192d4905;
+  --floating: 0 14px 48px #1822431a;
+  --space: 8px;
+  --radius: 14px;
+  --display: 'Instrument Serif', Georgia, serif;
+  --bs-body-font-family: Inter, system-ui, sans-serif;
+  --bs-body-bg: var(--canvas);
+  --bs-body-color: var(--ink);
+  --bs-primary: var(--primary);
+  --bs-primary-rgb: 37, 43, 49;
+  --bs-secondary-color: var(--muted);
+  --bs-link-color: var(--indigo);
+  --bs-link-color-rgb: 67, 56, 202;
+  --bs-link-hover-color-rgb: 37, 43, 49;
+  --bs-border-color: var(--line);
+  --nexa-brand: var(--primary);
+  --nexa-brand-dark: #10151b;
+  --nexa-ink: var(--ink);
+  --nexa-muted: var(--muted);
+  --nexa-border: var(--line);
+  --nexa-soft: var(--soft);
+  --nexa-shadow: var(--shadow);
+}
