@@ -1,3 +1,4 @@
+import { DataTable } from '../../../shared/components/DataTable'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
@@ -10,7 +11,6 @@ import {
   Form,
   Modal,
   Row,
-  Table,
 } from 'react-bootstrap'
 import { categoryApi } from '../api/categoryApi'
 import { categoryKeys, useCategories } from '../hooks/useCategories'
@@ -97,7 +97,7 @@ export function CategoryListPage() {
             Chưa có danh mục. Tạo danh mục để thiết kế biểu mẫu đầu tiên.
           </Alert>
         ) : (
-          <Table responsive hover className="align-middle">
+          <DataTable label="Danh mục sự cố" hover className="align-middle">
             <thead>
               <tr>
                 <th>Danh mục</th>
@@ -148,7 +148,7 @@ export function CategoryListPage() {
                 </tr>
               ))}
             </tbody>
-          </Table>
+          </DataTable>
         )}
       </QueryState>
       <Modal show={!!editing} onHide={close} backdrop="static" size="lg">

@@ -5,6 +5,7 @@
 @import './public.css';
 @import './dashboard.css';
 @import './tickets.css';
+@import './management.css';
 
 a {
   text-underline-offset: 4px;

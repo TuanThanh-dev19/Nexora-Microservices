@@ -1,11 +1,12 @@
-import { Button, ButtonGroup, Table } from 'react-bootstrap'
+import { DataTable } from '../../../shared/components/DataTable'
+import { Button, ButtonGroup } from 'react-bootstrap'
 import { Link } from 'react-router'
 import { FiArrowUpRight, FiEdit2, FiRefreshCw } from 'react-icons/fi'
 import { AssetStatusBadge } from './AssetStatusBadge'
 
 export function AssetTable({ assets, listSearch, onEdit, onChangeStatus }) {
   return (
-    <Table responsive hover className="align-middle ticket-table">
+    <DataTable label="Tài sản" hover className="align-middle ticket-table">
       <thead>
         <tr>
           <th>Mã tài sản</th>
@@ -93,6 +94,6 @@ export function AssetTable({ assets, listSearch, onEdit, onChangeStatus }) {
           </tr>
         ))}
       </tbody>
-    </Table>
+    </DataTable>
   )
 }

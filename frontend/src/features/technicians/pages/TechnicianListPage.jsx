@@ -1,12 +1,7 @@
+import { DataTable } from '../../../shared/components/DataTable'
+import { Avatar } from '../../../shared/components/Avatar'
 import { useMemo, useState } from 'react'
-import {
-  Alert,
-  Button,
-  Card,
-  Container,
-  Stack,
-  Table,
-} from 'react-bootstrap'
+import { Alert, Button, Card, Container, Stack } from 'react-bootstrap'
 import { Link } from 'react-router'
 import { FiArrowUpRight, FiRotateCcw, FiUsers } from 'react-icons/fi'
 import { EmptyState } from '../../../shared/components/EmptyState'
@@ -66,9 +61,7 @@ export function TechnicianListPage() {
         <div>
           <p className="eyebrow">QUẢN LÝ KỸ THUẬT VIÊN</p>
           <h1 className="h2">Kỹ thuật viên</h1>
-          <p className="text-secondary mb-0">
-            {TECHNICIAN_LIST_HELPER_TEXT}
-          </p>
+          <p className="text-secondary mb-0">{TECHNICIAN_LIST_HELPER_TEXT}</p>
         </div>
         <span className="page-heading-icon">
           <FiUsers aria-hidden="true" />
@@ -87,7 +80,9 @@ export function TechnicianListPage() {
           <div className="ticket-results-heading">
             <h2>Danh sách kỹ thuật viên</h2>
             {!query.isError && data && (
-              <span className="result-count">{totalElements} kỹ thuật viên</span>
+              <span className="result-count">
+                {totalElements} kỹ thuật viên
+              </span>
             )}
           </div>
 
@@ -109,7 +104,11 @@ export function TechnicianListPage() {
             <EmptyState message="Không có kỹ thuật viên nào phù hợp với bộ lọc." />
           ) : (
             <>
-              <Table responsive hover className="align-middle ticket-table mb-4">
+              <DataTable
+                label="Kỹ thuật viên"
+                hover
+                className="align-middle ticket-table mb-4"
+              >
                 <thead>
                   <tr>
                     <th>Họ và tên</th>
@@ -128,6 +127,7 @@ export function TechnicianListPage() {
                           to={`/technicians/${tech.technicianId}`}
                           className="ticket-number-link text-decoration-none"
                         >
+                          <Avatar name={tech.fullName} />
                           {tech.fullName}
                           <FiArrowUpRight aria-hidden="true" className="ms-1" />
                         </Link>
@@ -140,7 +140,9 @@ export function TechnicianListPage() {
                         <TechnicianStatusBadge available={tech.available} />
                       </td>
                       <td>
-                        <span className="fw-semibold">{tech.maxActiveTickets}</span>{' '}
+                        <span className="fw-semibold">
+                          {tech.maxActiveTickets}
+                        </span>{' '}
                         <span className="text-secondary small">phiếu</span>
                       </td>
                       <td className="text-end">
@@ -156,7 +158,7 @@ export function TechnicianListPage() {
                     </tr>
                   ))}
                 </tbody>
-              </Table>
+              </DataTable>
 
               <Stack
                 direction="horizontal"
@@ -173,7 +175,9 @@ export function TechnicianListPage() {
                     variant="outline-secondary"
                     size="sm"
                     disabled={currentPage === 0}
-                    onClick={() => handleFilterChange({ page: currentPage - 1 })}
+                    onClick={() =>
+                      handleFilterChange({ page: currentPage - 1 })
+                    }
                   >
                     Trang trước
                   </Button>
@@ -181,7 +185,9 @@ export function TechnicianListPage() {
                     variant="outline-secondary"
                     size="sm"
                     disabled={currentPage + 1 >= totalPages}
-                    onClick={() => handleFilterChange({ page: currentPage + 1 })}
+                    onClick={() =>
+                      handleFilterChange({ page: currentPage + 1 })
+                    }
                   >
                     Trang sau
                   </Button>

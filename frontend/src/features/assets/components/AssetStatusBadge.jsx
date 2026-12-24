@@ -14,5 +14,13 @@ const variants = {
 export function AssetStatusBadge({ status }) {
   const label = ASSET_STATUS_LABELS[status] ?? status ?? 'Unknown'
 
-  return <Badge bg={variants[status] ?? 'secondary'}>{label}</Badge>
+  return (
+    <Badge
+      className="status-badge"
+      data-status={status}
+      bg={variants[status] ?? 'secondary'}
+    >
+      {label}
+    </Badge>
+  )
 }

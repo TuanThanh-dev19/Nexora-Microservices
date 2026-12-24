@@ -1,6 +1,7 @@
+import { DataTable } from '../../../shared/components/DataTable'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router'
-import { Alert, Badge, Button, Container, Table } from 'react-bootstrap'
+import { Alert, Badge, Button, Container } from 'react-bootstrap'
 import { categoryApi } from '../api/categoryApi'
 import {
   categoryKeys,
@@ -52,7 +53,7 @@ export function CategoryVersionsPage() {
             Chưa có phiên bản biểu mẫu. Hãy tạo bản nháp đầu tiên.
           </Alert>
         ) : (
-          <Table responsive className="align-middle">
+          <DataTable label="Phiên bản biểu mẫu" className="align-middle">
             <thead>
               <tr>
                 <th>Phiên bản</th>
@@ -101,7 +102,7 @@ export function CategoryVersionsPage() {
                 </tr>
               ))}
             </tbody>
-          </Table>
+          </DataTable>
         )}
       </QueryState>
     </Container>
