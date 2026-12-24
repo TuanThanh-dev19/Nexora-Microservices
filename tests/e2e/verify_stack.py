@@ -34,18 +34,18 @@ def api(base, path, status=200, token=None, body=None):
         response = error
     with response:
         require(response.status == status, f"{path} expected {status}, got {response.status}")
-        if status == 200:
+        if 200 <= status < 300:
             return response.read()
 
 
-def verify(check_kafka=False):
-    env = dict(line.split("=", 1) for line in (ROOT / ".env.stack").read_text().splitlines()
+def verify(check_kafka=False, compose=COMPOSE, env_file=ROOT / ".env.stack"):
+    env = dict(line.split("=", 1) for line in env_file.read_text().splitlines()
                if line and not line.startswith("#"))
     env.update(os.environ)
     services = {}
     for service in ("sqlserver", "mongodb", "kafka", "gateway", "identity", "catalog",
                     "notification", "ticket", "frontend"):
-        cid = command(*COMPOSE, "ps", "-q", service)
+        cid = command(*compose, "ps", "-q", service)
         require(cid, f"Missing {service}")
         services[service] = cid
         info = json.loads(command("docker", "inspect", cid))[0]
@@ -55,7 +55,7 @@ def verify(check_kafka=False):
                 and all(binding["HostIp"] == "127.0.0.1" for binding in ports), f"Unexpected ports on {service}")
 
     def url(service):
-        return "http://" + command(*COMPOSE, "port", service, "8080")
+        return "http://" + command(*compose, "port", service, "8080")
 
     web = url("frontend")
     gateway = url("gateway")
@@ -104,6 +104,7 @@ def verify(check_kafka=False):
         from backup_ticket import query
         check_window(lambda sql: query(services["sqlserver"], sql, "nexora_ticket"),
                      services["kafka"], channels({}), bootstrap="kafka:29092")
+    return services
 
 
 if __name__ == "__main__":

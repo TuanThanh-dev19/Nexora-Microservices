@@ -2,7 +2,8 @@ import { chromium } from 'playwright'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 
-const env = JSON.parse(readFileSync('../postman/local.postman_environment.json', 'utf8').replace(/^\uFEFF/, ''))
+const envFile = process.env.E2E_POSTMAN_FILE || '../postman/local.postman_environment.json'
+const env = JSON.parse(readFileSync(envFile, 'utf8').replace(/^\uFEFF/, ''))
 const data = Object.fromEntries(env.values.map(({ key, value }) => [key, value]))
 assert.ok(process.env.E2E_CATEGORY_CODE, 'Use run_gateway.py --browser to provision isolated storage')
 const browser = await chromium.launch({ channel: process.env.E2E_BROWSER || 'chrome' })

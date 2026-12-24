@@ -162,6 +162,7 @@ services:
       CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:?Run create_env.py}
 
   notification:
+    stop_grace_period: 90s
     build:
       context: ./services/notification-service
       dockerfile: ../../infrastructure/docker/Service.Dockerfile

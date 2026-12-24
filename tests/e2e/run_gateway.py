@@ -104,13 +104,24 @@ def kafka_storage(stack, ticket_env, notification_env):
     return broker
 
 
-def verify_delivery(cid, mongo, count, marker):
+def notification_docs(mongo, script, compose):
+    if compose:
+        script = """
+            const env = process.env
+            if (!db.getSiblingDB("admin").auth(env.MONGO_INITDB_ROOT_USERNAME,
+                env.MONGO_INITDB_ROOT_PASSWORD).ok) quit(1)
+        """ + script
+    return json.loads(docker("exec", "-i", mongo, "mongosh", "--quiet", "--norc", "--file", "/dev/stdin",
+                             input=script))
+
+
+def verify_delivery(cid, mongo, count, marker, compose=False):
     # Compare every outbox UUID, business key and recipient, excluding the synthetic route probe.
-    query = """
+    query = f"""
         SET NOCOUNT ON;
         SELECT CONCAT('EVENT:', LOWER(CONVERT(varchar(36),event_id)), '|', event_key, '|',
             COALESCE(JSON_VALUE(payload_json,'$.technicianId'),JSON_VALUE(payload_json,'$.reporterId')))
-        FROM ticket_e2e.dbo.ticket_outbox WHERE status='PUBLISHED';
+        FROM {"nexora_ticket" if compose else "ticket_e2e"}.dbo.ticket_outbox WHERE status='PUBLISHED';
     """
     for _ in range(30):
         events = sorted(line.strip()[6:] for line in sql(cid, query).splitlines() if line.startswith("EVENT:"))
@@ -119,23 +130,26 @@ def verify_delivery(cid, mongo, count, marker):
         time.sleep(1)
     else:
         raise AssertionError(f"Published {len(events)} of {count} events")
+    database = "nexora_notification" if compose else "notification_e2e"
+    selector = {} if marker is None else {"eventKey": {"$ne": marker}}
     script = f"""
-        const rows = db.getSiblingDB("notification_e2e").notifications.find({{eventKey: {{$ne: "{marker}"}}}})
+        const inbox = db.getSiblingDB("{database}").notifications
+        const rows = inbox.find({json.dumps(selector)})
         print(JSON.stringify(rows.toArray().map(d => [d._id, d.eventKey, String(d.recipientId)].join("|"))))
     """
     for _ in range(15):
-        docs = docker("exec", "-i", mongo, "mongosh", "--quiet", "--norc", "--file", "/dev/stdin", input=script)
-        if sorted(json.loads(docs)) == events:
+        if sorted(notification_docs(mongo, script, compose)) == events:
             print(f"Verified {count} published events and matching inbox documents")
             return
         time.sleep(1)
     raise AssertionError("Outbox and notification inbox differ")
 
 
-def verify_audit(cid, mongo, kafka, browser):
+def verify_audit(cid, mongo, kafka, browser, compose=False):
     # These fixtures issue a single result upload per ticket with result files.
-    operations = sql(cid, """
-        USE ticket_e2e;
+    database = "nexora_ticket" if compose else "ticket_e2e"
+    operations = sql(cid, f"""
+        USE {database};
         SET NOCOUNT ON;
         SELECT CONCAT('OP:',ticket_id,'|',changed_by,'|',transition_action) FROM dbo.ticket_status_history
         UNION ALL SELECT CONCAT('OP:',ticket_id,'|',technician_id,'|ADD_WORK_LOG') FROM dbo.work_logs
@@ -145,11 +159,11 @@ def verify_audit(cid, mongo, kafka, browser):
     expected = Counter(line[3:].strip() for line in operations.splitlines() if line.startswith("OP:"))
     if not expected or (browser and kafka and len({op.split("|")[-1] for op in expected}) != 9):
         raise AssertionError("Missing Ticket actions in the SQL fixture")
-    query = """
+    query = f"""
         SET NOCOUNT ON;
         SELECT CAST(CONCAT('AUDIT:', LOWER(CONVERT(varchar(36),event_id)), '|', event_sequence, '|',
             DATEDIFF_BIG(millisecond,'1970-01-01',created_at), '|',status,'|',payload_json) AS varchar(4000))
-        FROM ticket_e2e.dbo.ticket_audit_outbox;
+        FROM {database}.dbo.ticket_audit_outbox;
     """
     for _ in range(30):
         events = [line[6:].strip().split("|", 4) for line in sql(cid, query).splitlines() if line.startswith("AUDIT:")]
@@ -163,13 +177,13 @@ def verify_audit(cid, mongo, kafka, browser):
     if Counter(f"{r['targetId']}|{r['actorId']}|{r['action']}" for r in rows) != expected:
         raise AssertionError("Audit target, actor or action differs from business data")
     script = """
-        const docs = db.getSiblingDB("notification_e2e").audit_events.find().toArray()
+        const docs = db.getSiblingDB(database).audit_events.find().toArray()
         print(JSON.stringify(EJSON.serialize(docs.map(d => ({...d, createdAt: d.createdAt.getTime()})),
               {relaxed: true})))
     """
     for _ in range(15):
-        docs = json.loads(docker("exec", "-i", mongo, "mongosh", "--quiet", "--norc", "--file", "/dev/stdin",
-                                 input=script))
+        name = "nexora_notification" if compose else "notification_e2e"
+        docs = notification_docs(mongo, f'const database = "{name}"\n' + script, compose)
         if sorted(docs, key=lambda d: d["_id"]) == sorted(rows if kafka else [], key=lambda d: d["_id"]):
             print(f"Verified {len(rows)} audit rows, {len(docs)} MongoDB documents, "
                   f"{len({op.split('|')[-1] for op in expected})} distinct actions")
@@ -178,11 +192,11 @@ def verify_audit(cid, mongo, kafka, browser):
     raise AssertionError(f"Audit snapshots differ between SQL ({len(rows)}) and MongoDB ({len(docs)})")
 
 
-def seed(cid, values, marker):
+def seed(cid, values, marker, compose=False):
     category, form, other = (int(values[k]) for k in (
         "categoryId", "formVersionId", "ineligibleTechnicianId"))
     sql(cid, f"""
-        USE ticket_e2e;
+        USE {"nexora_ticket" if compose else "ticket_e2e"};
         SET QUOTED_IDENTIFIER ON;
         SET IDENTITY_INSERT dbo.incident_categories ON;
         INSERT dbo.incident_categories(id,code,name) VALUES ({category},'{marker}','Gateway safety');
@@ -324,15 +338,18 @@ def schema_references(node):
             yield from schema_references(child)
 
 
-def verify_openapi():
-    # Gateway /v3/api-docs is still served by the monolith. Read each upstream directly.
+def read_spec(port):
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/v3/api-docs", timeout=20) as response:
+        return json.load(response)
+
+
+def verify_openapi(fetch=read_spec):
     baseline = service_contract()
     expected = {(path, method): op for path, methods in baseline["paths"].items()
                 for method, op in methods.items() if not path.startswith("/api/v1/public/")}
     remaining = set(expected)
     for port in (8083, 8084, 8085, 8086):
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v3/api-docs", timeout=20) as response:
-            spec = json.load(response)
+        spec = fetch(port)
         if spec.get("security") != baseline.get("security"):
             raise AssertionError(f"Global security differs for {SERVICES[port]}")
         for path, methods in spec["paths"].items():
@@ -394,9 +411,9 @@ def verify_target(values, marker, mongo, key):
     return verify_internal(key, session, int(values["locationId"]))
 
 
-def regression():
+def regression(environment=ENVIRONMENT):
     subprocess.run([shutil.which("npx"), "--yes", "newman@6.2.1", "run",
-                    "ticket-regression.postman_collection.json", "-e", ENVIRONMENT.name,
+                    "ticket-regression.postman_collection.json", "-e", str(environment),
                     "--env-var", f"baseUrl={GATEWAY}", "--no-insecure-file-read",
                     "--reporter-cli-no-console", "--color", "off"], cwd=POSTMAN, check=True, timeout=240)
 
