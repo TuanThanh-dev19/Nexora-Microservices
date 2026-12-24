@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.request import Request, urlopen
 
 from check_delivery_window import channels, check_window
 from internal_contracts import check, verify_technicians
@@ -41,6 +42,20 @@ def contracts(services):
     verify_openapi(fetch)
 
 
+def verify_role_changes(token, user_id, credentials):
+    path = WEB + f"/api/v1/admin/users/{int(user_id)}/roles"
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    for roles in (["TECHNICIAN", "REQUESTER"], ["TECHNICIAN"], ["TECHNICIAN"]):
+        request = Request(path, headers=headers, data=json.dumps({"roles": roles}).encode(), method="PUT")
+        with urlopen(request, timeout=20) as response:
+            require(response.status == 200 and sorted(json.load(response)["roles"]) == sorted(roles),
+                    "Unexpected role update response")
+        current = json.loads(api(WEB, "/api/v1/auth/login", body=credentials))["user"]
+        require(current["id"] == user_id and sorted(current["roles"]) == sorted(roles),
+                "Role assignment did not survive a new login")
+    print("Verified adding, retaining and reapplying technician roles")
+
+
 def provision(env_file, cid, marker):
     config = dict(line.split("=", 1) for line in env_file.read_text().splitlines() if "=" in line)
     values = dict(categoryId=4, formVersionId=4, adminEmail=config["ADMIN_BOOTSTRAP_EMAIL"],
@@ -56,6 +71,8 @@ def provision(env_file, cid, marker):
         values[key + "Email"] = email
         values[key + "Password"] = password
         values[key + "Id"] = int(user["id"])
+        if key == "ineligibleTechnician":
+            verify_role_changes(token, user["id"], {"email": email, "password": password})
     location = json.loads(api(WEB, "/api/v1/admin/locations", 201, token, {
         "name": "Campus chính", "type": "CAMPUS", "code": marker}))
     values["locationId"] = int(location["id"])

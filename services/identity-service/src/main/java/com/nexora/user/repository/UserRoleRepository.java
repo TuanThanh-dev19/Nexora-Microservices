@@ -17,7 +17,8 @@ public interface UserRoleRepository extends JpaRepository<UserRole, UserRoleId> 
 
     List<UserRole> findByUser_Id(Long userId);
 
-    @Modifying
+    // Bulk deletion bypasses managed assignments. Evict them before saving retained role IDs.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from UserRole ur where ur.user.id = :userId")
     void deleteByUserId(@Param("userId") Long userId);
 }
