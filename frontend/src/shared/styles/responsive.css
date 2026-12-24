@@ -1,0 +1,139 @@
+.workspace-bar .notification-dropdown-panel {
+  max-height: calc(100dvh - 96px);
+}
+.notification-dropdown-body {
+  min-height: 0;
+}
+.ticket-search {
+  padding: 24px 24px 0;
+}
+.ticket-search input,
+.page-heading > * {
+  min-width: 0;
+}
+.page-heading {
+  overflow-wrap: anywhere;
+}
+.page-heading > .btn {
+  flex-shrink: 0;
+}
+.card-header,
+.modal-footer {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.table-responsive:focus-visible {
+  outline-offset: -3px;
+}
+.table-responsive .table {
+  margin-bottom: 0 !important;
+}
+.modal-dialog {
+  overflow-wrap: anywhere;
+}
+.modal-body img,
+.card-body img {
+  max-width: 100%;
+}
+.form-control,
+.form-select {
+  min-width: 0;
+}
+.dropdown-menu {
+  max-width: calc(100vw - 24px);
+}
+.dropdown-header,
+.dropdown-item {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.workspace-content :is(h1, h2, h3, dd) {
+  overflow-wrap: anywhere;
+}
+:is(a, button) {
+  transition:
+    color 0.16s,
+    background-color 0.16s,
+    border-color 0.16s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-main > .page-container,
+  .landing-intro h1 {
+    animation: arrive 0.24s ease-out;
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0.35;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+@media (max-width: 767.98px) {
+  .workspace .page-heading {
+    align-items: start;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .page-heading .page-heading-icon {
+    display: none;
+  }
+  .page-heading p {
+    margin-bottom: 0;
+  }
+  .workspace .card-body:not(.ticket-list-body),
+  .modal-body,
+  .modal-header,
+  .modal-footer {
+    padding: 16px;
+  }
+  .workspace .ticket-search {
+    padding: 16px 16px 0;
+  }
+  .workspace .ticket-filter-panel,
+  .workspace .ticket-results-heading,
+  .workspace .ticket-pagination {
+    padding: 16px;
+  }
+  .workspace .ticket-pagination .hstack {
+    flex-wrap: wrap;
+  }
+  .workspace .ticket-table td:first-child,
+  .workspace .ticket-table th:first-child {
+    padding-left: 16px;
+  }
+  .modal-footer .btn {
+    flex: 1 1 auto;
+  }
+  .form-control,
+  .form-select {
+    font-size: 1rem;
+  }
+  .workspace .account-menu {
+    gap: 4px;
+  }
+  .crumbs {
+    font-size: 0.8rem;
+    gap: 3px;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 380px) {
+  .ticket-search > div {
+    flex-wrap: wrap;
+  }
+  .demo-board header {
+    flex-wrap: wrap;
+  }
+  .app-main .btn {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 480px) {
+  .ticket-filter-panel .row > .col-6 {
+    width: 100%;
+  }
+}
